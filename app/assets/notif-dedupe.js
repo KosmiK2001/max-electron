@@ -11,9 +11,6 @@
 // close() (см. метод show в чанках). Поэтому подавленное уведомление заменяем
 // лёгким фейком с этими методами; клик по ПЕРВОМУ (реальному) уведомлению
 // работает как раньше.
-//
-// Лог SHOW/DUP уходит в main через window.maxShell.notifLog -> файл
-// ~/.config/MAX/dedupe.log (тестовый, держим сутки и смотрим).
 (() => {
   if (window.__maxNotifDedupeInstalled) return
   window.__maxNotifDedupeInstalled = true
@@ -25,14 +22,6 @@
 
   function keyOf (title, body) {
     return (title || '') + '\u0001' + (body || '')
-  }
-
-  function log (type, title, body, delta) {
-    try {
-      if (window.maxShell && typeof window.maxShell.notifLog === 'function') {
-        window.maxShell.notifLog({ type, title, body, delta })
-      }
-    } catch (e) { /* лог не критичен */ }
   }
 
   function fakeNotification () {
@@ -54,7 +43,6 @@
     const now = Date.now()
     const first = seen.get(key)
     if (first !== undefined && (now - first) < DEDUPE_WINDOW_MS) {
-      log('DUP', title, body, now - first)
       return fakeNotification()
     }
     seen.set(key, now)
@@ -64,7 +52,6 @@
         if (now - t >= DEDUPE_WINDOW_MS) seen.delete(k)
       }
     }
-    log('SHOW', title, body, 0)
     return new OriginalNotification(title, opts)
   }
 
