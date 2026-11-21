@@ -1,12 +1,14 @@
 // Непрочитанные СООБЩЕНИЯ (не чаты). Выполняется в главном мире страницы
 // (инжект из main.js), поэтому видит реальный DOM web.max.ru и window.maxShell.
 //
-// Источник числа: у каждого чата в сайдбаре есть бейдж непрочитанных —
-// div.badgeIcon.badgeIcon--20.badgeIcon--themed-regular, внутри span.text с
-// числом сообщений в этом чате. Сумма по всем бейджам = общее число
-// непрочитанных сообщений. Счётчики папок («Все 2», «Новые 2») — это число
-// ЧАТОВ, класс counter (не badgeIcon), их НЕ считаем. Время «14:22» — не число,
-// отметки/пины — без числового текста, parseInt отбрасывает и их.
+// Источник числа: у каждого чата в сайдбаре есть бейдж непрочитанных.
+// Клиент обновляется и меняет разметку, поэтому поддерживаем ДВА варианта:
+//   * актуальный (с 2026-11): span.counter.counter--themed без counter--s —
+//     счётчик СООБЩЕНИЙ в строке чата;
+//   * прежний: div.badgeIcon.badgeIcon--20 (на случай отката/старого кеша).
+// Счётчики папок («Все 4», «Новые 1») — counter--s / badgeIcon--16 — это число
+// ЧАТОВ, их НЕ считаем. Время «14:22» — не число, отметки/пины — без числового
+// текста, parseInt отбрасывает и их.
 //
 // Рендер иконки трея: на canvas рисуем базовую иконку (передана из main как
 // dataURL) + красный кружок с числом справа-сверху, отдаём dataURL в main.
@@ -16,17 +18,27 @@
 
   const BASE = window.__MAX_TRAY_BASE__ || {}
 
+  // Селекторы в порядке приоритета. Первый непустой набор и берём: держать
+  // оба одновременно нельзя — при смене разметки старые узлы могут ещё жить
+  // в DOM и дать двойной счёт.
+  const MESSAGE_SELECTORS = [
+    'span.counter--themed:not(.counter--s)', // клиент 2026-11
+    'div[class*="badgeIcon--20"]'            // прежняя разметка
+  ]
+
   function countMessages () {
-    let total = 0
-    // Только badgeIcon--20: это бейдж непрочитанных СООБЩЕНИЙ на строке чата.
-    // badgeIcon--16 — счётчики ВКЛАДОК папок («Все 1», «Новые 1», «Каналы 1» =
-    // число непрочитанных чатов), их не считаем — иначе сумма врала (7 вместо 4).
-    document.querySelectorAll('div[class*="badgeIcon--20"]').forEach((b) => {
-      const t = (b.textContent || '').trim()
-      const n = parseInt(t, 10)
-      if (Number.isInteger(n) && n >= 1) total += n
-    })
-    return total
+    for (const sel of MESSAGE_SELECTORS) {
+      const nodes = document.querySelectorAll(sel)
+      if (!nodes.length) continue
+      let total = 0
+      nodes.forEach((b) => {
+        const t = (b.textContent || '').trim()
+        const n = parseInt(t, 10)
+        if (Number.isInteger(n) && n >= 1) total += n
+      })
+      return total
+    }
+    return 0
   }
 
   function renderTray (n, size) {
