@@ -131,6 +131,8 @@ const state = {
   unreadMessages: 0,  // непрочитанные СООБЩЕНИЯ (из DOM, сумма бейджей чатов)
   trayUnreadIcon24: '',  // отрисованная рендером иконка трея с цифрой (1x)
   trayUnreadIcon48: '',  // то же 2x
+  pageReady: false,      // страница отрисована (ready-to-show)
+  wantShow: false,       // просили показать окно до готовности страницы
   forceQuit: false
 }
 
@@ -165,7 +167,10 @@ function createWindow () {
     minWidth: 420, minHeight: 400,
     title: APP_NAME,
     icon: ICONS.app,
-    show: !state.config.startMinimized,
+    // Показываем окно только когда страница готова к отрисовке (ready-to-show):
+    // иначе при холодном старте (после emerge, холодный кеш) окно появлялось
+    // белым — страница ещё не успела отрисоваться, а фон #F4F6F9 почти белый.
+    show: false,
     autoHideMenuBar: true,
     // --- CSD: собственный титлбар, не зависим от WM (Compiz/Emerald) ---
     // frame:false убирает нативную рамку полностью; полосу заголовка рисуем
@@ -183,6 +188,24 @@ function createWindow () {
       spellcheck: true
     }
   })
+
+  // Показ окна: только после готовности страницы к отрисовке. ready-to-show
+  // может прийти и после того, как пользователь уже попросил показать окно
+  // (клик по трею/уведомлению) — тогда запоминаем намерение и показываем
+  // сразу по готовности. startMinimized по-прежнему оставляет окно скрытым.
+  let pageReady = false
+  let wantShow = false
+  state.win.once('ready-to-show', () => {
+    pageReady = true
+    state.pageReady = true
+    state.wantShow = wantShow
+    if (wantShow || !state.config.startMinimized) {
+      state.win.show()
+      if (state.win.isMinimized()) state.win.restore()
+      state.win.focus()
+    }
+  })
+  state.win.on('closed', () => { pageReady = false; wantShow = false; state.pageReady = false; state.wantShow = false })
 
   // Инъекция титлбара: на dom-ready и на каждом finish-load (SPA-переходы,
   // reload). Функция идемпотентна — повторный вызов ничего не дублирует.
@@ -532,6 +555,9 @@ function onUnreadMessages (p) {
 
 function showWindow () {
   if (!state.win) return
+  // Страница ещё не готова (холодный старт) — запоминаем намерение показать,
+  // окно покажет обработчик ready-to-show. Иначе был бы белый кадр.
+  if (!state.pageReady) { state.wantShow = true; return }
   if (!state.win.isVisible()) state.win.show()
   if (state.win.isMinimized()) state.win.restore()
   state.win.focus()
