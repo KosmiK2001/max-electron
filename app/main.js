@@ -6,8 +6,12 @@
 
 const { app, BrowserWindow, Tray, Menu, MenuItem, nativeImage, shell, session, ipcMain } = require('electron')
 const fs = require('fs')
-const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript, setChatPopoutRole } = require('./features')
+const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, x11DisplayEnvironment, handlePopoutFullscreenKey } = require('./features')
 const { join } = require('path')
+
+// Electron may sanitize the process environment after startup. Keep only the
+// X11 connection variables that xprop needs; parent env reader whitelists keys.
+const x11Env = x11DisplayEnvironment(process.env)
 
 const WEB_URL = 'https://web.max.ru/'
 const APP_NAME = 'MAX'
@@ -593,16 +597,30 @@ function openChatWindow (url, title) {
       preload: join(__dirname, 'preload.js'), spellcheck: true
     }
   })
-  chat.setMenu(null)
+  if (process.platform === 'linux' || process.platform === 'win32') chat.setMenu(null)
+  chat.webContents.on('before-input-event', (event, input) => {
+    const handled = handlePopoutFullscreenKey(chat, event, input)
+    if (input.key === 'F11' && !input.alt && !input.control && !input.meta) {
+      console.info('[max-electron] F11 event:', JSON.stringify(input), 'fullscreen=', chat.isFullScreen(), 'handled=', handled)
+    }
+  })
   const setChatWindowRole = () => {
     if (process.platform !== 'linux' || chat.isDestroyed()) return false
-    return setChatPopoutRole(process.platform, chat.getNativeWindowHandle(), (file, args) => {
-      try {
-        require('child_process').execFileSync(file, args, { stdio: 'ignore' })
-      } catch (e) {
-        console.error('[max-electron] set pop-out window role:', e && e.message)
-      }
-    })
+    try {
+      const nativeHandle = chat.getNativeWindowHandle()
+      const roleArgs = x11WindowRoleArgs(process.platform, nativeHandle)
+      console.info('[max-electron] chat-role attempt:', 'x11Env=', Boolean(x11Env), 'xid=', roleArgs && roleArgs[2])
+      return setChatPopoutRole(process.platform, nativeHandle, (file, args) => {
+        if (!x11Env) throw new Error('X11 DISPLAY/XAUTHORITY unavailable for xprop')
+        require('child_process').execFileSync(file, args, {
+          stdio: 'ignore',
+          env: { ...process.env, ...x11Env }
+        })
+      })
+    } catch (e) {
+      console.error('[max-electron] set pop-out window role:', e && e.message)
+      return false
+    }
   }
   const installChatView = () => {
     if (chat.isDestroyed() || !isTrusted(chat.webContents.getURL())) return
@@ -619,18 +637,38 @@ function openChatWindow (url, title) {
   })
   chat.webContents.on('dom-ready', installChatView)
   chat.webContents.on('did-finish-load', installChatView)
+  let roleStop = () => {}
   chat.once('ready-to-show', () => {
     chat.show()
     chat.focus()
-    setImmediate(() => {
-      if (chat.isDestroyed()) return
-      try {
-        setChatWindowRole()
-      } catch (e) {
-        console.error('[max-electron] set pop-out window role:', e && e.message)
-      }
-    })
+    if (process.platform === 'linux') {
+      roleStop = applyChatPopoutRoleWithRetries({
+        setRole: setChatWindowRole,
+        isReady: () => {
+          if (!x11Env || chat.isDestroyed()) return false
+          try {
+            const roleArgs = x11WindowRoleArgs(process.platform, chat.getNativeWindowHandle())
+            const readProperty = (windowId, property) => {
+              const line = require('child_process').execFileSync('xprop', ['-id', windowId, property], {
+                encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+                env: { ...process.env, ...x11Env }
+              }).trim()
+              const match = /=\s*(.*)$/.exec(line)
+              return match ? match[1] : null
+            }
+            return Boolean(roleArgs && chatPopoutDecorationReady(roleArgs[2], process.pid, readProperty))
+          } catch (e) {
+            console.error('[max-electron] verify pop-out frame:', e && e.message)
+            return false
+          }
+        },
+        delayForAttempt: attempt => Math.min(1000, attempt <= 1 ? 100 : 250 * 2 ** (attempt - 2))
+      })
+    } else {
+      setImmediate(setChatWindowRole)
+    }
   })
+  chat.once('closed', () => roleStop())
   chat.loadURL(url, { userAgent: USER_AGENT })
   return chat
 }
