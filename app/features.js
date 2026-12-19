@@ -72,7 +72,7 @@ function chatPopoutDecorationReady (windowId, expectedPid, readProperty) {
   if (typeof windowId !== 'string' || !/^0x[0-9a-f]+$/i.test(windowId) || typeof readProperty !== 'function') return false
   try {
     const pid = String(readProperty(windowId, '_NET_WM_PID') || '').trim()
-    const role = String(readProperty(windowId, 'WM_WINDOW_ROLE') || '').trim()
+    const role = String(readProperty(windowId, 'WM_WINDOW_ROLE') || '').trim().replace(/^"|"$/g, '')
     const extents = String(readProperty(windowId, '_NET_FRAME_EXTENTS') || '').match(/\d+/g)
     return pid === String(expectedPid) && role === 'max-chat-popout' && Boolean(extents && extents.some(value => Number(value) > 0))
   } catch (_) {

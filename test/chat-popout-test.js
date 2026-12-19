@@ -144,10 +144,10 @@ test('F11 toggles pop-out fullscreen and consumes only a plain keydown', () => {
   assert.equal(prevented, 1)
 })
 
-test('chat pop-out decoration readiness ignores the main window and requires verified extents', () => {
+test('chat pop-out decoration readiness ignores the main window and parses real quoted xprop role output', () => {
   const readProperty = (xid, property) => ({
-    '0x10': { _NET_WM_PID: '12', WM_WINDOW_ROLE: 'browser-window', _NET_FRAME_EXTENTS: '0, 0, 0, 0' },
-    '0x20': { _NET_WM_PID: '12', WM_WINDOW_ROLE: 'max-chat-popout', _NET_FRAME_EXTENTS: '6, 6, 30, 6' }
+    '0x10': { _NET_WM_PID: '12', WM_WINDOW_ROLE: '"browser-window"', _NET_FRAME_EXTENTS: '0, 0, 0, 0' },
+    '0x20': { _NET_WM_PID: '12', WM_WINDOW_ROLE: '"max-chat-popout"', _NET_FRAME_EXTENTS: '6, 6, 30, 6' }
   }[xid] || {})[property]
   assert.equal(chatPopoutDecorationReady('0x10', '12', readProperty), false)
   assert.equal(chatPopoutDecorationReady('0x20', '12', readProperty), true)
@@ -272,6 +272,7 @@ test('main assigns a custom X11 role after displaying the pop-out', () => {
   const implementation = main.slice(start, end)
   assert.match(main, /setChatPopoutRole/)
   assert.match(implementation, /frame: true/)
+  assert.match(main, /const \{[^}]*applyChatPopoutRoleWithRetries[^}]*\} = require\('\.\/features'\)/)
   assert.match(implementation, /chatPopoutDecorationReady/)
   assert.match(implementation, /applyChatPopoutRoleWithRetries/)
   const readyHandler = implementation.slice(implementation.indexOf("chat.once('ready-to-show'"))

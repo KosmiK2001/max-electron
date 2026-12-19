@@ -6,7 +6,7 @@
 
 const { app, BrowserWindow, Tray, Menu, MenuItem, nativeImage, shell, session, ipcMain } = require('electron')
 const fs = require('fs')
-const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, x11DisplayEnvironment, handlePopoutFullscreenKey } = require('./features')
+const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, x11DisplayEnvironment, handlePopoutFullscreenKey } = require('./features')
 const { join } = require('path')
 
 // Electron may sanitize the process environment after startup. Keep only the
