@@ -6,7 +6,7 @@
 
 const { app, BrowserWindow, Tray, Menu, MenuItem, nativeImage, shell, session, ipcMain } = require('electron')
 const fs = require('fs')
-const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript } = require('./features')
+const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript } = require('./features')
 const { join } = require('path')
 
 const WEB_URL = 'https://web.max.ru/'
@@ -600,6 +600,14 @@ function openChatWindow (url, title) {
     if (isTrusted(popupUrl)) shell.openExternal(popupUrl)
     return { action: 'deny' }
   })
+  const installChatView = () => {
+    if (chat.isDestroyed() || !isTrusted(chat.webContents.getURL())) return
+    chat.webContents.executeJavaScript(chatPopoutScript(state.config.theme), false).catch((e) => {
+      console.error('[max-electron] inject chat-only view:', e && e.message)
+    })
+  }
+  chat.webContents.on('dom-ready', installChatView)
+  chat.webContents.on('did-finish-load', installChatView)
   chat.once('ready-to-show', () => { chat.show(); chat.focus() })
   chat.loadURL(url, { userAgent: USER_AGENT })
   return chat

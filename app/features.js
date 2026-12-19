@@ -53,4 +53,66 @@ function openChatDevtoolsScript (enabled) {
   })()`
 }
 
-module.exports = { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript }
+function chatPopoutScript (theme) {
+  const css = `
+    #app {
+      max-width: none !important;
+      width: 100% !important;
+      margin: 0 !important;
+    }
+    #app > .container {
+      height: 100% !important;
+      min-height: 0 !important;
+    }
+    #app > .container > .app {
+      grid-template-areas: "main" !important;
+      grid-template-columns: minmax(0, 1fr) !important;
+      grid-template-rows: minmax(0, 1fr) !important;
+      height: 100% !important;
+      min-height: 0 !important;
+    }
+    #app > .container > .app > .navigation,
+    #app > .container > .app > .aside,
+    #app > .container > .app > .collapsedCall,
+    #app > .container > .app > .player,
+    #app > .container > .app > .tabbar {
+      display: none !important;
+    }
+    #app > .container > .app > .main {
+      display: block !important;
+      grid-area: main !important;
+      min-width: 0 !important;
+      width: 100% !important;
+      max-width: none !important;
+    }
+    html, body, #app {
+      height: 100% !important;
+      min-height: 0 !important;
+    }
+  `
+  return `(() => {
+    const id = 'max-electron-chat-popout-style'
+    if (location.origin !== 'https://web.max.ru') return 'untrusted-origin'
+    let style = document.getElementById(id)
+    if (!style) {
+      style = document.createElement('style')
+      style.id = id
+      document.head.appendChild(style)
+    }
+    style.textContent = ${JSON.stringify(css)}
+    const mode = ${JSON.stringify(normalizeTheme(theme))}
+    const key = '__oneme_theme'
+    let prefs = {}
+    try { prefs = JSON.parse(localStorage.getItem(key) || '{}') } catch (_) {}
+    if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) prefs = {}
+    if (prefs.colorScheme !== mode) {
+      prefs.colorScheme = mode
+      localStorage.setItem(key, JSON.stringify(prefs))
+      location.reload()
+      return 'theme-updated'
+    }
+    return 'installed'
+  })()`
+}
+
+module.exports = { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript }
