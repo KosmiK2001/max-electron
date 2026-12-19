@@ -350,6 +350,14 @@ const TB_CSS = `
 #max-shell-content .openedChat,
 #max-shell-content .calls { height: 100% !important; max-height: 100% !important; }
 #max-shell-content .app > .main { height: calc(100% - 4px) !important; max-height: calc(100% - 4px) !important; }
+/* В светлой теме --background-secondary (#f5f7fa) почти совпадает с белым
+   фоном меню — hover есть, но практически невидим. Используем заметный,
+   но мягкий синий wash; одинаково применяем к мыши и keyboard-active. */
+.actionsMenu .actionsMenuItem:not(:disabled):hover,
+.actionsMenu .actionsMenuItem--active:not(:disabled) {
+  background-color: rgba(0, 122, 255, .18) !important;
+  transition: none !important;
+}
 `
 
 // Инъекция выполняется в главном мире страницы (executeJavaScript), поэтому
@@ -707,26 +715,24 @@ function buildAppMenu () {
 // ---------------------------------------------------------------------------
 // Разрешения: уведомления — да, остальное — по умолчанию
 // ---------------------------------------------------------------------------
+function permissionAllowed (permission, origin) {
+  if (permission === 'notifications') return state.config.notifications
+  // В MAX «скопировать ссылку» вызывает navigator.clipboard.writeText().
+  // Electron 44 проверяет безопасную запись отдельным разрешением.
+  // Разрешаем её только с доверенных MAX/VK-страниц; clipboard-read
+  // остаётся запрещённым ниже.
+  if (permission === 'media' || permission === 'fullscreen' || permission === 'clipboard-sanitized-write') {
+    return isTrusted(origin || '')
+  }
+  return false
+}
+
 function setupPermissions () {
-  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
-    if (permission === 'notifications') return callback(state.config.notifications)
-    if (permission === 'media') {
-      // микрофон/камера для звонков — только если источник доверенный
-      return callback(isTrusted(details.requestingUrl || ''))
-    }
-    if (permission === 'fullscreen') {
-      // HTML5-полноэкранный режим (кнопка «развернуть» у видеоплеера).
-      // Раньше падал в общий callback(false) — плеер не мог развернуться.
-      // Доверенный источник только (у нас всегда web.max.ru).
-      return callback(isTrusted(details.requestingUrl || ''))
-    }
-    callback(false)
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    callback(permissionAllowed(permission, details && details.requestingUrl))
   })
-  session.defaultSession.setPermissionCheckHandler((wc, permission, requestingOrigin) => {
-    if (permission === 'notifications') return state.config.notifications
-    if (permission === 'media') return isTrusted(requestingOrigin)
-    if (permission === 'fullscreen') return isTrusted(requestingOrigin)
-    return false
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
+    return permissionAllowed(permission, requestingOrigin)
   })
 }
 
