@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const vm = require('node:vm')
 const path = require('node:path')
-const { chatPopoutScript } = require('../app/features')
+const { chatPopoutScript, x11WindowRoleArgs, setChatPopoutRole } = require('../app/features')
 
 test('chat popout hides MAX navigation, list and unused grid regions', () => {
   const script = chatPopoutScript('system')
@@ -59,6 +59,35 @@ test('chat popout installer is idempotent, preserves MAX theme fields, and refus
   const foreign = { ...context, location: { origin: 'https://evil.example' } }
   assert.equal(vm.runInNewContext(script, foreign), 'untrusted-origin')
   assert.equal(head.children.length, 1)
+})
+
+test('chat-only pop-out uses a dedicated X11 role and rejects invalid handles', () => {
+  const nativeHandle = Buffer.from([0x23, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+  const expected = ['xprop', '-id', '0x123', '-f', 'WM_WINDOW_ROLE', '8s', '-set', 'WM_WINDOW_ROLE', 'max-chat-popout']
+  assert.deepEqual(x11WindowRoleArgs('linux', nativeHandle), expected)
+  assert.equal(x11WindowRoleArgs('win32', nativeHandle), null)
+  assert.equal(x11WindowRoleArgs('linux', Buffer.alloc(3)), null)
+  assert.equal(x11WindowRoleArgs('linux', Buffer.alloc(8)), null)
+  assert.equal(x11WindowRoleArgs('linux', Buffer.from([0x23, 0x01, 0, 0, 1, 0, 0, 0])), null)
+  const calls = []
+  assert.equal(setChatPopoutRole('linux', nativeHandle, (...args) => calls.push(args)), true)
+  assert.deepEqual(calls, [['xprop', expected.slice(1)]])
+  assert.equal(setChatPopoutRole('win32', nativeHandle, () => assert.fail('must not call on non-Linux')), false)
+})
+
+test('main sets the pop-out role before showing the window', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../app/main.js'), 'utf8')
+  const start = main.indexOf('function openChatWindow')
+  const end = main.indexOf('\n// Приём числа непрочитанных', start)
+  const implementation = main.slice(start, end)
+  assert.match(main, /setChatPopoutRole/)
+  assert.match(implementation, /frame: true/)
+  const roleSetup = implementation.indexOf('setChatWindowRole()')
+  const showWindow = implementation.indexOf('chat.show()', roleSetup)
+  assert.ok(roleSetup >= 0 && showWindow > roleSetup, 'set WM role before displaying the pop-out')
+  assert.match(implementation, /try \{[\s\S]*?setChatWindowRole\(\)[\s\S]*?catch \(e\)[\s\S]*?console\.error[\s\S]*?chat\.show\(\)/)
+  assert.match(implementation, /chat\.once\('ready-to-show'/)
+  assert.match(implementation, /executeJavaScript\(chatPopoutScript\(state\.config\.theme\), false\)/)
 })
 
 test('main opens a decorated standalone BrowserWindow and installs chat-only CSS on load', () => {

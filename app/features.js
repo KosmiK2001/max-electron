@@ -53,6 +53,21 @@ function openChatDevtoolsScript (enabled) {
   })()`
 }
 
+function x11WindowRoleArgs (platform, windowHandle) {
+  if (platform !== 'linux' || !Buffer.isBuffer(windowHandle) || windowHandle.length !== 8) return null
+  if (windowHandle.subarray(4).some(byte => byte !== 0)) return null
+  const windowId = windowHandle.readUInt32LE(0)
+  if (windowId === 0) return null
+  return ['xprop', '-id', `0x${windowId.toString(16)}`, '-f', 'WM_WINDOW_ROLE', '8s', '-set', 'WM_WINDOW_ROLE', 'max-chat-popout']
+}
+
+function setChatPopoutRole (platform, windowHandle, run) {
+  const args = x11WindowRoleArgs(platform, windowHandle)
+  if (!args || typeof run !== 'function') return false
+  run(args[0], args.slice(1))
+  return true
+}
+
 function chatPopoutScript (theme) {
   const css = `
     #app {
@@ -115,4 +130,4 @@ function chatPopoutScript (theme) {
   })()`
 }
 
-module.exports = { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript }
+module.exports = { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, x11WindowRoleArgs, setChatPopoutRole, chatPopoutScript }

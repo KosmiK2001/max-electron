@@ -6,7 +6,7 @@
 
 const { app, BrowserWindow, Tray, Menu, MenuItem, nativeImage, shell, session, ipcMain } = require('electron')
 const fs = require('fs')
-const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript } = require('./features')
+const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript, setChatPopoutRole } = require('./features')
 const { join } = require('path')
 
 const WEB_URL = 'https://web.max.ru/'
@@ -593,6 +593,22 @@ function openChatWindow (url, title) {
       preload: join(__dirname, 'preload.js'), spellcheck: true
     }
   })
+  const setChatWindowRole = () => {
+    if (process.platform !== 'linux' || chat.isDestroyed()) return false
+    return setChatPopoutRole(process.platform, chat.getNativeWindowHandle(), (file, args) => {
+      try {
+        require('child_process').execFileSync(file, args, { stdio: 'ignore' })
+      } catch (e) {
+        console.error('[max-electron] set pop-out window role:', e && e.message)
+      }
+    })
+  }
+  const installChatView = () => {
+    if (chat.isDestroyed() || !isTrusted(chat.webContents.getURL())) return
+    chat.webContents.executeJavaScript(chatPopoutScript(state.config.theme), false).catch((e) => {
+      console.error('[max-electron] inject chat-only view:', e && e.message)
+    })
+  }
   chat.webContents.on('will-navigate', (event, nextUrl) => {
     if (!isTrusted(nextUrl)) { event.preventDefault(); shell.openExternal(nextUrl) }
   })
@@ -600,15 +616,17 @@ function openChatWindow (url, title) {
     if (isTrusted(popupUrl)) shell.openExternal(popupUrl)
     return { action: 'deny' }
   })
-  const installChatView = () => {
-    if (chat.isDestroyed() || !isTrusted(chat.webContents.getURL())) return
-    chat.webContents.executeJavaScript(chatPopoutScript(state.config.theme), false).catch((e) => {
-      console.error('[max-electron] inject chat-only view:', e && e.message)
-    })
-  }
   chat.webContents.on('dom-ready', installChatView)
   chat.webContents.on('did-finish-load', installChatView)
-  chat.once('ready-to-show', () => { chat.show(); chat.focus() })
+  chat.once('ready-to-show', () => {
+    try {
+      setChatWindowRole()
+    } catch (e) {
+      console.error('[max-electron] set pop-out window role:', e && e.message)
+    }
+    chat.show()
+    chat.focus()
+  })
   chat.loadURL(url, { userAgent: USER_AGENT })
   return chat
 }
