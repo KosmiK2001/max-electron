@@ -1,12 +1,8 @@
 'use strict'
 
-// Preload работает в изолированном контексте (contextIsolation: true,
-// sandbox: true). Наружу отдаётся ровно ОДНА вещь: window.maxShell — четыре
-// вызова кнопок титлбара плюс подписка на смену состояния «развернуто».
-// Ни require, ни ipcRenderer, ни fs веб-странице MAX недоступны.
-//
-// Любая добавка сюда — новая поверхность атаки недоверенной страницы на наш
-// процесс, поэтому список намеренно минимальный и не расширяется «про запас».
+// Preload works in an isolated context (contextIsolation: true,
+// sandbox: true). The page receives only the narrow shell bridge below.
+// `openChat` exists solely for the trusted current-chat Alt+W shortcut.
 
 const { contextBridge, ipcRenderer } = require('electron')
 
@@ -21,7 +17,7 @@ contextBridge.exposeInMainWorld('maxShell', {
   // Непрочитанные СООБЩЕНИЯ (считает инжект в странице) + готовые иконки трея.
   // Только приём числа внутрь; страница не может ничего запросить/сделать.
   setUnread: (payload) => ipcRenderer.send('shell:unread-messages', payload),
-  // Показать/сфокусировать окно (для клика по уведомлению, когда окно скрыто
-  // в трее — window.focus() на скрытом окне не работает).
+  // Alt+W opens the current trusted chat in a separate window.
+  openChat: (url, title) => ipcRenderer.send('shell:open-chat', url, title),
   show: () => ipcRenderer.send('shell:show')
 })

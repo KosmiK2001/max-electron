@@ -5,8 +5,9 @@
 // весь код аудируем (в этом смысл проекта).
 
 const { app, BrowserWindow, Tray, Menu, MenuItem, nativeImage, shell, session, ipcMain } = require('electron')
-const { join } = require('path')
 const fs = require('fs')
+const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript } = require('./features')
+const { join } = require('path')
 
 const WEB_URL = 'https://web.max.ru/'
 const APP_NAME = 'MAX'
@@ -105,15 +106,23 @@ const DEFAULTS = {
   notifications: true,     // показывать системные уведомления
   quietMode: false,        // не мигать рамкой при новых сообщениях
   proxy: '',               // напр. 'http://127.0.0.1:8080' или 'socks5://...'
+  theme: 'system',
+  openChatShortcut: true,
+  openChatFullscreen: false,
   bounds: null             // {x,y,width,height,maximized}
 }
 
 function loadConfig () {
+  let config
   try {
-    return Object.assign({}, DEFAULTS, JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')))
+    config = Object.assign({}, DEFAULTS, JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')))
   } catch (e) {
-    return Object.assign({}, DEFAULTS)
+    config = Object.assign({}, DEFAULTS)
   }
+  config.theme = normalizeTheme(config.theme)
+  config.openChatShortcut = config.openChatShortcut !== false
+  config.openChatFullscreen = config.openChatFullscreen === true
+  return config
 }
 
 function saveConfig () {
@@ -441,6 +450,9 @@ const TB_JS = `(async () => {
 function injectTitlebar (win) {
   if (!win || win.isDestroyed()) return
   const wc = win.webContents
+  wc.executeJavaScript(openChatDevtoolsScript(state.config.openChatShortcut), false)
+    .then((result) => console.info('[max-electron] Alt+W handler:', result))
+    .catch((e) => console.error('[max-electron] inject Alt+W handler:', e && e.message))
   Promise.resolve()
     .then(() => wc.insertCSS(TB_CSS))
     .then(() => wc.executeJavaScript(TB_JS, false))
@@ -536,8 +548,7 @@ function tbMaximized (max) {
   state.win.webContents.send('shell:maximize-changed', max)
 }
 
-// IPC для кнопок титлбара (preload отдаёт странице только window.maxShell с
-// этими четырьмя вызовами — никакой другой поверхности не экспортируется)
+// IPC для кнопок титлбара плюс узкое действие открытия текущего MAX-чата.
 function setupTitlebarIpc () {
   ipcMain.on('shell:minimize', () => { if (state.win) state.win.minimize() })
   ipcMain.on('shell:toggle-maximize', () => {
@@ -549,6 +560,40 @@ function setupTitlebarIpc () {
   ipcMain.handle('shell:is-maximized', () => !!(state.win && state.win.isMaximized()))
   ipcMain.on('shell:unread-messages', (_e, p) => onUnreadMessages(p))
   ipcMain.on('shell:show', () => showWindow())
+  ipcMain.on('shell:open-chat', (event, url, title) => {
+    // Не принимать вызовы от посторонней страницы или отдельного popup.
+    if (!state.win || event.sender !== state.win.webContents || !isTrusted(event.sender.getURL())) return
+    const target = chatUrlFrom(url)
+    if (!target) return
+    openChatWindow(target, title)
+  })
+}
+
+function openChatWindow (url, title) {
+  const bounds = state.win && !state.win.isDestroyed() ? state.win.getBounds() : { width: 1100, height: 800 }
+  const chat = new BrowserWindow({
+    width: state.config.openChatFullscreen ? undefined : Math.max(640, bounds.width),
+    height: state.config.openChatFullscreen ? undefined : Math.max(480, bounds.height),
+    minWidth: 480, minHeight: 400,
+    fullscreen: state.config.openChatFullscreen,
+    title: `${APP_NAME} — ${title || 'чат'}`,
+    icon: ICONS.app, show: false, autoHideMenuBar: true, frame: true,
+    backgroundColor: '#F4F6F9',
+    webPreferences: {
+      nodeIntegration: false, contextIsolation: true, sandbox: true,
+      preload: join(__dirname, 'preload.js'), spellcheck: true
+    }
+  })
+  chat.webContents.on('will-navigate', (event, nextUrl) => {
+    if (!isTrusted(nextUrl)) { event.preventDefault(); shell.openExternal(nextUrl) }
+  })
+  chat.webContents.setWindowOpenHandler(({ url: popupUrl }) => {
+    if (isTrusted(popupUrl)) shell.openExternal(popupUrl)
+    return { action: 'deny' }
+  })
+  chat.once('ready-to-show', () => { chat.show(); chat.focus() })
+  chat.loadURL(url, { userAgent: USER_AGENT })
+  return chat
 }
 
 // Приём числа непрочитанных сообщений от watcher'а в странице
@@ -673,11 +718,71 @@ function destroyTray () {
   state.tray = null
 }
 
+function settingsSubmenu () {
+  const c = state.config
+  const themeChoices = [
+    ['system', 'Системная'],
+    ['light', 'Светлая'],
+    ['dark', 'Тёмная']
+  ].map(([value, label]) => ({
+    label,
+    type: 'radio',
+    checked: c.theme === value,
+    click: () => setTheme(value)
+  }))
+  return [
+    { label: 'Тема', submenu: themeChoices },
+    { type: 'separator' },
+    {
+      label: 'Открывать текущий чат отдельно (Alt+W)',
+      type: 'checkbox',
+      checked: c.openChatShortcut,
+      click: (item) => setOpenChatShortcut(item.checked)
+    },
+    {
+      label: 'Открывать отдельный чат на весь экран',
+      type: 'checkbox',
+      checked: c.openChatFullscreen,
+      click: (item) => { c.openChatFullscreen = item.checked; saveConfig(); refreshMenus() }
+    }
+  ]
+}
+
+function refreshMenus () {
+  buildAppMenu()
+  if (state.tray) state.tray.setContextMenu(buildTrayMenu())
+}
+
+function setTheme (theme) {
+  state.config.theme = normalizeTheme(theme)
+  saveConfig()
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed() || !isTrusted(win.webContents.getURL())) continue
+    win.webContents.executeJavaScript(themeStorageScript(state.config.theme), false).catch((e) => {
+      console.error('[max-electron] apply theme:', e && e.message)
+    })
+  }
+  refreshMenus()
+}
+
+function setOpenChatShortcut (enabled) {
+  state.config.openChatShortcut = !!enabled
+  saveConfig()
+  if (state.win && !state.win.isDestroyed()) {
+    state.win.webContents.executeJavaScript(openChatDevtoolsScript(state.config.openChatShortcut), false)
+      .then((result) => console.info('[max-electron] Alt+W handler:', result))
+      .catch((e) => console.error('[max-electron] update Alt+W handler:', e && e.message))
+  }
+  refreshMenus()
+}
+
 function buildTrayMenu () {
   const c = state.config
   const item = (label, checked, fn) => new MenuItem({ label, type: 'checkbox', checked: !!checked, click: fn })
   return Menu.buildFromTemplate([
     new MenuItem({ label: 'Показать MAX', click: showWindow }),
+    { type: 'separator' },
+    { label: 'Настройки', submenu: settingsSubmenu() },
     { type: 'separator' },
     item('Иконка в трее', c.tray, (mi) => {
       c.tray = mi.checked; saveConfig()
@@ -705,6 +810,7 @@ function buildAppMenu () {
   const roles = (list) => list.map(role => ({ role }))
   const template = [
     { label: APP_NAME, submenu: [ { role: 'about' }, { role: 'separator' }, { role: 'quit' } ] },
+    { label: 'Настройки', submenu: settingsSubmenu() },
     { label: 'Правка', submenu: roles(['undo', 'redo', 'separator', 'cut', 'copy', 'paste', 'selectAll']) },
     { label: 'Вид', submenu: roles(['reload', 'forceReload', 'toggleDevTools', 'separator', 'resetZoom', 'zoomIn', 'zoomOut', 'separator', 'togglefullscreen']) },
     { label: 'Окно', submenu: roles(['minimize', 'zoom', 'close']) }
