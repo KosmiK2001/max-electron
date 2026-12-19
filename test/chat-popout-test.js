@@ -61,18 +61,21 @@ test('chat popout installer is idempotent, preserves MAX theme fields, and refus
   assert.equal(head.children.length, 1)
 })
 
-test('chat-only pop-out uses a dedicated X11 role and rejects invalid handles', () => {
+test('chat-only pop-out uses a dedicated X11 role and accepts Electron 44 native handles', () => {
   const nativeHandle = Buffer.from([0x23, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+  const electron44Handle = Buffer.from([0x25, 0x00, 0x00, 0x00])
   const expected = ['xprop', '-id', '0x123', '-f', 'WM_WINDOW_ROLE', '8s', '-set', 'WM_WINDOW_ROLE', 'max-chat-popout']
+  const expectedElectron44 = ['xprop', '-id', '0x25', '-f', 'WM_WINDOW_ROLE', '8s', '-set', 'WM_WINDOW_ROLE', 'max-chat-popout']
   assert.deepEqual(x11WindowRoleArgs('linux', nativeHandle), expected)
+  assert.deepEqual(x11WindowRoleArgs('linux', electron44Handle), expectedElectron44)
   assert.equal(x11WindowRoleArgs('win32', nativeHandle), null)
   assert.equal(x11WindowRoleArgs('linux', Buffer.alloc(3)), null)
   assert.equal(x11WindowRoleArgs('linux', Buffer.alloc(8)), null)
-  assert.equal(x11WindowRoleArgs('linux', Buffer.from([0, 0, 0, 0, 0, 0, 1, 0x23])), null)
+  assert.equal(x11WindowRoleArgs('linux', Buffer.from([0, 0, 0, 0, 1, 0, 0, 0])), null)
   assert.equal(x11WindowRoleArgs('linux', Buffer.from([0x23, 0x01, 0, 0, 1, 0, 0, 0])), null)
   const calls = []
-  assert.equal(setChatPopoutRole('linux', nativeHandle, (...args) => calls.push(args)), true)
-  assert.deepEqual(calls, [['xprop', expected.slice(1)]])
+  assert.equal(setChatPopoutRole('linux', electron44Handle, (...args) => calls.push(args)), true)
+  assert.deepEqual(calls, [['xprop', expectedElectron44.slice(1)]])
   assert.equal(setChatPopoutRole('win32', nativeHandle, () => assert.fail('must not call on non-Linux')), false)
 })
 
