@@ -619,13 +619,16 @@ function openChatWindow (url, title) {
   chat.webContents.on('dom-ready', installChatView)
   chat.webContents.on('did-finish-load', installChatView)
   chat.once('ready-to-show', () => {
-    try {
-      setChatWindowRole()
-    } catch (e) {
-      console.error('[max-electron] set pop-out window role:', e && e.message)
-    }
     chat.show()
     chat.focus()
+    setImmediate(() => {
+      if (chat.isDestroyed()) return
+      try {
+        setChatWindowRole()
+      } catch (e) {
+        console.error('[max-electron] set pop-out window role:', e && e.message)
+      }
+    })
   })
   chat.loadURL(url, { userAgent: USER_AGENT })
   return chat
