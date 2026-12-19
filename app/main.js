@@ -593,6 +593,7 @@ function openChatWindow (url, title) {
       preload: join(__dirname, 'preload.js'), spellcheck: true
     }
   })
+  chat.setMenu(null)
   const setChatWindowRole = () => {
     if (process.platform !== 'linux' || chat.isDestroyed()) return false
     return setChatPopoutRole(process.platform, chat.getNativeWindowHandle(), (file, args) => {

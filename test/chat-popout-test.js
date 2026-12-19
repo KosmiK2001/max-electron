@@ -76,7 +76,17 @@ test('chat-only pop-out uses a dedicated X11 role and rejects invalid handles', 
   assert.equal(setChatPopoutRole('win32', nativeHandle, () => assert.fail('must not call on non-Linux')), false)
 })
 
-test('main sets the pop-out role before showing the window', () => {
+test('main disables the inherited Alt menu on the chat pop-out', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../app/main.js'), 'utf8')
+  const start = main.indexOf('function openChatWindow')
+  const end = main.indexOf('\n// Приём числа непрочитанных', start)
+  const implementation = main.slice(start, end)
+  const setMenuNull = implementation.indexOf('chat.setMenu(null)')
+  const loadChat = implementation.indexOf('chat.loadURL(')
+  assert.ok(setMenuNull >= 0 && setMenuNull < loadChat, 'remove the inherited Alt-triggered menu before loading the pop-out')
+})
+
+test('main assigns a custom X11 role after displaying the pop-out', () => {
   const main = fs.readFileSync(path.join(__dirname, '../app/main.js'), 'utf8')
   const start = main.indexOf('function openChatWindow')
   const end = main.indexOf('\n// Приём числа непрочитанных', start)
