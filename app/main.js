@@ -216,6 +216,15 @@ function createWindow () {
   })
   state.win.on('closed', () => { pageReady = false; wantShow = false; state.pageReady = false; state.wantShow = false })
 
+  // Restore the selected theme on each document load. This is independent of
+  // the titlebar injection and avoids changing MAX's other local preferences.
+  state.win.webContents.on('did-finish-load', () => {
+    if (!isTrusted(state.win.webContents.getURL())) return
+    state.win.webContents.executeJavaScript(themeStorageScript(state.config.theme), false).catch((e) => {
+      console.error('[max-electron] restore theme:', e && e.message)
+    })
+  })
+
   // Инъекция титлбара: на dom-ready и на каждом finish-load (SPA-переходы,
   // reload). Функция идемпотентна — повторный вызов ничего не дублирует.
   const inject = () => injectTitlebar(state.win)

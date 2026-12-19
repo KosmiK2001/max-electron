@@ -50,6 +50,16 @@ test('generated shortcut script is valid JavaScript and handles Alt+W', () => {
   assert.equal(stopped, true)
 })
 
+test('main restores selected theme after navigation reloads', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../app/main.js'), 'utf8')
+  const start = main.indexOf("state.win.webContents.on('did-finish-load', () => {")
+  assert.notEqual(start, -1)
+  const end = main.indexOf('\n  })', start)
+  assert.notEqual(end, -1)
+  const listener = main.slice(start, end)
+  assert.match(listener, /themeStorageScript\(state\.config\.theme\)/)
+  assert.match(listener, /isTrusted\(state\.win\.webContents\.getURL\(\)\)/)
+})
 test('main injects the generated handler on document load', () => {
   const main = fs.readFileSync(path.join(__dirname, '../app/main.js'), 'utf8')
   const begin = main.indexOf('function injectTitlebar')
@@ -57,6 +67,7 @@ test('main injects the generated handler on document load', () => {
   assert.ok(begin >= 0 && end > begin)
   assert.match(main.slice(begin, end), /openChatDevtoolsScript\(state\.config\.openChatShortcut\)/)
 })
+
 
 test('theme script modifies only colorScheme and reloads once', () => {
   const store = new Map([['__oneme_theme', JSON.stringify({ colorScheme: 'system', colorTheme: 'space', fontScale: 'large' })]])
