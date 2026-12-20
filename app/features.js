@@ -452,8 +452,8 @@ function senderFilterScript (hiddenSenders, enabled = true) {
         'padding:0 5px;border:0;border-radius:4px;background:rgba(127,127,127,.35);color:inherit;',
         'font:inherit;line-height:16px;cursor:pointer;transition:opacity .12s}',
         '.messageWrapper:hover [' + BUTTON + ']{opacity:1;pointer-events:auto}',
-        '.max-electron-senders-toggle{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:0 8px;',
-        'height:22px;border:1px solid rgba(127,127,127,.4);border-radius:11px;background:transparent;',
+        '.max-electron-senders-toggle{display:inline-flex;align-items:center;gap:4px;padding:0 8px;',
+        'height:22px;margin:0 8px 0 0;border:1px solid rgba(127,127,127,.4);border-radius:11px;background:transparent;',
         'color:inherit;font:inherit;font-size:12px;cursor:pointer;pointer-events:auto}',
         '.max-electron-senders-panel{position:fixed;top:52px;right:16px;z-index:2147483646;max-width:320px;',
         'max-height:60vh;overflow:auto;padding:10px 12px;border-radius:10px;border:1px solid rgba(127,127,127,.35);',
@@ -535,7 +535,10 @@ function senderFilterScript (hiddenSenders, enabled = true) {
         box.hidden = !box.hidden
         if (!box.hidden) render()
       })
-      if (anchor) anchor.appendChild(toggle)
+      // Ставим «Фильтр» В НАЧАЛО группы кнопок титлбара (перед прокруткой,
+      // свернуть/развернуть/закрыть), а не в хвост после крестика.
+      if (anchor && anchor.insertBefore) anchor.insertBefore(toggle, anchor.firstElementChild || null)
+      else if (anchor) anchor.appendChild(toggle)
       else {
         toggle.style.position = 'fixed'
         toggle.style.top = '6px'

@@ -51,6 +51,14 @@ class FakeElement {
   }
 
   append (...children) { for (const child of children) this.appendChild(child) }
+  get firstElementChild () { return this.children[0] || null }
+  insertBefore (node, reference) {
+    const index = reference ? this.children.indexOf(reference) : -1
+    node.parentElement = this
+    if (index < 0) this.children.push(node)
+    else this.children.splice(index, 0, node)
+    return node
+  }
   addEventListener (name, callback) { this.listeners[name] = callback }
   querySelector (selector) {
     if (/(author|name|title)/i.test(selector)) return this.header || null
@@ -195,6 +203,19 @@ test('restoring a sender from the panel brings its messages back', () => {
   assert.equal(restoreButton.getAttribute('data-sender-key'), key)
   panel.listeners.click({ target: restoreButton, preventDefault () {} })
   assert.deepEqual(JSON.parse(page.store.get('__max_electron_hidden_senders_v1')), [])
+})
+
+test('the filter control is inserted at the START of the titlebar action group', () => {
+  const page = createPage({ blocks: [messageBlock('Бот')] })
+  const actions = new FakeElement('div', page.document)
+  actions.id = 'max-shell-actions'
+  page.document.body.appendChild(actions)
+  const close = new FakeElement('button', page.document)
+  close.id = 'max-shell-close'
+  actions.appendChild(close)
+  install(page)
+  assert.equal(actions.children[0].id, 'max-electron-senders-toggle')
+  assert.equal(actions.children[1].id, 'max-shell-close')
 })
 
 test('main injects the filter on trusted pages only and keeps it out of preload', () => {
