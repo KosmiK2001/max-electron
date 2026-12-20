@@ -342,8 +342,12 @@ function senderFilterScript (hiddenSenders, enabled = true) {
     }
     const keyOf = (name, avatar) => {
       const normalized = normalizeName(name)
-      if (!normalized) return null
-      return hash(normalized + '\\u0000' + avatarPath(avatar))
+      const path = avatarPath(avatar)
+      // MAX не отдаёт senderId в DOM: личность — имя и/или аватар. В групповых
+      // блоках имя есть только у первого сообщения, аватар — тоже, поэтому
+      // ключ допускается и без имени; наследование по блоку делает apply().
+      if (!normalized && !path) return null
+      return hash(normalized + '\u0000' + path)
     }
     const read = () => {
       try {
@@ -360,20 +364,42 @@ function senderFilterScript (hiddenSenders, enabled = true) {
       if (!hidden.has(item.key)) hidden.set(item.key, { key: item.key, label: String(item.label).slice(0, 100) })
     }
     const blocks = () => Array.from(document.querySelectorAll('.messageWrapper:not(.messageWrapper--control):not(.messageWrapper--widget)'))
+    const tidy = (value) => String(value || '').replace(/\s+/g, ' ').trim()
+    // Разметка MAX минифицирована, классы заголовка меняются между сборками,
+    // поэтому имя ищем по нескольким кандидатам, а не по одному селектору.
+    const NAME_SELECTORS = [
+      '[data-author-color]',
+      '[class*="authorName" i]',
+      '[class*="author-name" i]',
+      '[class*="senderName" i]',
+      '[class*="messageAuthor" i]',
+      '[class*="bubbleName" i]',
+      '[class*="author" i]'
+    ]
     const authorName = (block) => {
       const marked = block.getAttribute('max-electron-author')
-      if (marked) return String(marked).replace(/\\s+/g, ' ').trim()
-      const header = block.querySelector('[data-author-color]')
-      if (header) {
-        const text = String(header.textContent || '').replace(/\\s+/g, ' ').trim()
-        if (text) return text
+      if (marked) return tidy(marked)
+      for (const selector of NAME_SELECTORS) {
+        const node = block.querySelector(selector)
+        const text = node ? tidy(node.textContent) : ''
+        if (text && text.length <= 100) return text
       }
-      const avatar = block.querySelector('.authorAvatar')
-      return String((avatar && avatar.getAttribute('aria-label')) || '').trim()
+      for (const node of block.querySelectorAll('[aria-label], [title], img[alt]')) {
+        const value = tidy(node.getAttribute('aria-label') || node.getAttribute('title') || node.getAttribute('alt'))
+        if (value && value.length <= 100) return value
+      }
+      return ''
     }
+    // Аватар отправителя: единственный стабильный признак, который есть у
+    // каждого входящего сообщения. Картинки вложений (max2-*.vkuser.net,
+    // okcdn.ru) сюда не попадают — фильтр по имени файла/хосту аватара.
     const authorAvatar = (block) => {
-      const image = block.querySelector('.authorAvatar img')
-      return image ? (image.currentSrc || image.src || '') : ''
+      for (const image of block.querySelectorAll('img')) {
+        const src = image.currentSrc || image.src || ''
+        if (!src || src.startsWith('data:') || src.startsWith('blob:')) continue
+        if (/avatar/i.test(src) || /i\.oneme\.ru/.test(src)) return src
+      }
+      return ''
     }
     const apply = () => {
       let inherited = null
@@ -394,10 +420,10 @@ function senderFilterScript (hiddenSenders, enabled = true) {
       render()
     }
     const hide = (block) => {
-      const label = authorName(block)
-      const key = keyOf(label, authorAvatar(block))
-      if (!key || !label) return false
-      hidden.set(key, { key, label: label.slice(0, 100) })
+      const name = authorName(block)
+      const key = keyOf(name, authorAvatar(block))
+      if (!key) return false
+      hidden.set(key, { key, label: (name || 'Отправитель').slice(0, 100) })
       write()
       apply()
       render()
@@ -420,10 +446,12 @@ function senderFilterScript (hiddenSenders, enabled = true) {
       const style = document.createElement('style')
       style.id = STYLE_ID
       style.textContent = [
+        '.messageWrapper{position:relative}',
         '.' + HIDDEN + '{display:none !important}',
-        '[' + BUTTON + ']{display:none;margin-left:6px;padding:0 5px;border:0;border-radius:4px;',
-        'background:rgba(127,127,127,.22);color:inherit;font:inherit;line-height:16px;cursor:pointer}',
-        '.messageWrapper:hover [' + BUTTON + ']{display:inline-block}',
+        '[' + BUTTON + ']{position:absolute;top:2px;right:4px;z-index:5;opacity:0;pointer-events:none;',
+        'padding:0 5px;border:0;border-radius:4px;background:rgba(127,127,127,.35);color:inherit;',
+        'font:inherit;line-height:16px;cursor:pointer;transition:opacity .12s}',
+        '.messageWrapper:hover [' + BUTTON + ']{opacity:1;pointer-events:auto}',
         '.max-electron-senders-toggle{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:0 8px;',
         'height:22px;border:1px solid rgba(127,127,127,.4);border-radius:11px;background:transparent;',
         'color:inherit;font:inherit;font-size:12px;cursor:pointer;pointer-events:auto}',
@@ -519,17 +547,18 @@ function senderFilterScript (hiddenSenders, enabled = true) {
     }
     const decorate = () => {
       for (const block of blocks()) {
+        if (block.classList.contains('messageWrapper--isOut')) continue
+        if (block.querySelector('[' + BUTTON + ']')) continue
         const name = authorName(block)
-        if (!name || block.querySelector('[' + BUTTON + ']')) continue
-        const header = block.querySelector('[data-author-color]')
-        if (!header) continue
+        const avatar = authorAvatar(block)
+        if (!name && !avatar) continue
         const button = document.createElement('button')
         button.type = 'button'
         button.setAttribute(BUTTON, '1')
         button.textContent = '\u00d7'
-        button.title = 'Скрыть сообщения этого отправителя'
-        header.appendChild(button)
-        block.setAttribute('max-electron-author', name)
+        button.title = name ? 'Скрыть сообщения: ' + name : 'Скрыть сообщения этого отправителя'
+        block.appendChild(button)
+        if (name) block.setAttribute('max-electron-author', name)
       }
     }
     document.addEventListener('click', (event) => {
@@ -554,4 +583,42 @@ function senderFilterScript (hiddenSenders, enabled = true) {
   })()`
 }
 
-module.exports = { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, readX11EnvironmentFromSession, x11DisplayEnvironment, readX11EnvironmentFromProcess, handlePopoutFullscreenKey, chatPopoutScript, stableSenderHash, normalizeSenderName, senderAvatarPath, senderFilterKey, normalizeHiddenSenders, senderFilterScript }
+// Разовый снимок разметки чата: теги, классы, атрибуты, длины текста и пути
+// картинок — без текста сообщений. Нужен, чтобы подбирать селекторы по факту,
+// а не по догадке из минифицированного бандла.
+function domProbeScript () {
+  return `(() => {
+    if (location.origin !== 'https://web.max.ru') return ''
+    const tidy = (value) => String(value || '').replace(/\s+/g, ' ').trim()
+    const pathOf = (src) => { try { return new URL(src, location.href).pathname } catch (_) { return String(src).slice(0, 160) } }
+    const describe = (node, depth) => {
+      if (!node || node.nodeType !== 1 || depth > 3) return null
+      const attrs = {}
+      for (const attribute of Array.from(node.attributes || [])) {
+        if (attribute.name === 'class' || attribute.name === 'style') continue
+        attrs[attribute.name] = String(attribute.value).slice(0, 120)
+      }
+      const cls = String(node.className || '').slice(0, 160)
+      const entry = { tag: node.tagName.toLowerCase(), cls, attrs, textLen: tidy(node.textContent).length }
+      if (/author|name|title|header|info/i.test(cls)) entry.text = tidy(node.textContent).slice(0, 80)
+      if (node.tagName === 'IMG') entry.img = pathOf(node.currentSrc || node.src || '')
+      const children = []
+      for (const child of Array.from(node.children || [])) {
+        const described = describe(child, depth + 1)
+        if (described) children.push(described)
+      }
+      if (children.length) entry.children = children.slice(0, 12)
+      return entry
+    }
+    const blocks = Array.from(document.querySelectorAll('.messageWrapper')).slice(-4)
+    return JSON.stringify({
+      origin: location.origin,
+      titlebar: !!document.getElementById('max-shell-actions'),
+      filterInstalled: !!window.__maxSenderFilter,
+      hideButtons: document.querySelectorAll('[max-electron-hide-sender]').length,
+      blocks: blocks.map((block) => describe(block, 0))
+    })
+  })()`
+}
+
+module.exports = { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, readX11EnvironmentFromSession, x11DisplayEnvironment, readX11EnvironmentFromProcess, handlePopoutFullscreenKey, chatPopoutScript, stableSenderHash, normalizeSenderName, senderAvatarPath, senderFilterKey, normalizeHiddenSenders, senderFilterScript, domProbeScript }

@@ -53,6 +53,7 @@ class FakeElement {
   append (...children) { for (const child of children) this.appendChild(child) }
   addEventListener (name, callback) { this.listeners[name] = callback }
   querySelector (selector) {
+    if (/(author|name|title)/i.test(selector)) return this.header || null
     if (selector === '[data-author-color]') return this.header || null
     if (selector === '.authorAvatar') return this.avatar || null
     if (selector === '.authorAvatar img') return this.avatarImage || null
@@ -62,6 +63,13 @@ class FakeElement {
       return match(this) || null
     }
     return null
+  }
+
+  querySelectorAll (selector) {
+    const text = String(selector)
+    if (text === 'img') return this.images || []
+    if (/aria-label|title|alt/.test(text)) return this.avatar ? [this.avatar] : []
+    return []
   }
 
   closest (selector) {
@@ -91,6 +99,7 @@ function messageBlock (name, avatarPath = '/avatars/bot-1') {
   avatar.setAttribute('aria-label', name)
   const image = new FakeElement('img', document)
   image.currentSrc = `https://i.oneme.ru${avatarPath}?token=rotating`
+  block.images = [image]
   block.header = header
   block.avatar = avatar
   block.avatarImage = image

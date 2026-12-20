@@ -6,7 +6,7 @@
 
 const { app, BrowserWindow, Tray, Menu, MenuItem, nativeImage, shell, session, ipcMain } = require('electron')
 const fs = require('fs')
-const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript, senderFilterScript, normalizeHiddenSenders, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, x11DisplayEnvironment, handlePopoutFullscreenKey } = require('./features')
+const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript, senderFilterScript, domProbeScript, normalizeHiddenSenders, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, x11DisplayEnvironment, handlePopoutFullscreenKey } = require('./features')
 const { join } = require('path')
 
 // Electron may sanitize the process environment after startup. Keep only the
@@ -476,6 +476,18 @@ function injectTitlebar (win) {
     .then(() => wc.executeJavaScript(senderFilterScript(state.config.hiddenSenders, state.config.hideSelectedSenders), false))
     .then((r) => { if (r === 'no-body') setTimeout(() => injectTitlebar(win), 150) })
     .catch((e) => console.error('[max-electron] inject titlebar/filter:', e && e.message))
+
+  // Разовый снимок разметки чата для подбора селекторов фильтра. Пишется в
+  // ~/.cache/max-electron/dom-probe.json (структура, а не текст сообщений).
+  setTimeout(() => {
+    if (win.isDestroyed() || !isTrusted(wc.getURL())) return
+    wc.executeJavaScript(domProbeScript(), false).then((json) => {
+      if (!json) return
+      const dir = join(app.getPath('home'), '.cache', 'max-electron')
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(join(dir, 'dom-probe.json'), String(json))
+    }).catch(() => {})
+  }, 5000)
 
   // --- Счётчик непрочитанных СООБЩЕНИЙ: инжект watcher'а в страницу ---
   injectUnreadWatcher(win)
