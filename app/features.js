@@ -252,4 +252,306 @@ function chatPopoutScript (theme) {
   })()`
 }
 
-module.exports = { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, readX11EnvironmentFromSession, x11DisplayEnvironment, readX11EnvironmentFromProcess, handlePopoutFullscreenKey, chatPopoutScript }
+// ---------------------------------------------------------------------------
+// Локальный фильтр отправителей.
+//
+// Задача: убрать из чата назойливого бота, НЕ трогая аккаунт на сервере и не
+// заводя никаких списков ID. MAX не отдаёт идентификатор отправителя в DOM,
+// поэтому ключ строится из того, что видно в конкретном сообщении: нормализованное
+// отображаемое имя + путь аватара (query-параметры аватара меняются на каждом
+// запросе и отбрасываются). Ключ — 64-битный FNV-1a, 16 hex-символов.
+//
+// Всё живёт в localStorage страницы web.max.ru и снимается кнопкой «Показать»
+// или полной очисткой списка — фильтр обратим и локален.
+// ---------------------------------------------------------------------------
+const FNV_OFFSET_BASIS = 0xcbf29ce484222325n
+const FNV_PRIME = 0x100000001b3n
+
+function stableSenderHash (value) {
+  let hash = FNV_OFFSET_BASIS
+  for (const byte of Buffer.from(String(value), 'utf8')) {
+    hash ^= BigInt(byte)
+    hash = BigInt.asUintN(64, hash * FNV_PRIME)
+  }
+  return hash.toString(16).padStart(16, '0')
+}
+
+function normalizeSenderName (value) {
+  return String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase()
+}
+
+function senderAvatarPath (value) {
+  const text = String(value || '').trim()
+  if (!text) return ''
+  try {
+    return new URL(text, 'https://web.max.ru/').pathname
+  } catch (_) {
+    return text.split('?')[0].split('#')[0]
+  }
+}
+
+function senderFilterKey (name, avatar) {
+  const normalized = normalizeSenderName(name)
+  if (!normalized) return null
+  return stableSenderHash(normalized + '\u0000' + senderAvatarPath(avatar))
+}
+
+function normalizeHiddenSenders (value) {
+  if (!Array.isArray(value)) return []
+  const out = []
+  const seen = new Set()
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const key = String(item.key || '')
+    if (!/^[0-9a-f]{16}$/.test(key) || seen.has(key)) continue
+    const label = String(item.label || '').replace(/\s+/g, ' ').trim().slice(0, 100)
+    if (!label) continue
+    seen.add(key)
+    out.push({ key, label })
+    if (out.length >= 200) break
+  }
+  return out
+}
+
+function senderFilterScript (hiddenSenders, enabled = true) {
+  const serialized = JSON.stringify(normalizeHiddenSenders(hiddenSenders))
+  const initial = enabled === true
+  return `(() => {
+    if (location.origin !== 'https://web.max.ru') return 'untrusted-origin'
+    if (!document.body) return 'no-body'
+    const STORAGE_KEY = '__max_electron_hidden_senders_v1'
+    const STYLE_ID = 'max-electron-sender-filter-style'
+    const HIDDEN = 'max-electron-hidden-sender'
+    const BUTTON = 'max-electron-hide-sender'
+    const previous = window.__maxSenderFilter
+    if (previous && typeof previous.sync === 'function') {
+      previous.sync(${initial}, ${serialized})
+      return 'updated'
+    }
+    let enabled = ${initial}
+    const normalizeName = (value) => String(value || '').normalize('NFKC').replace(/\\s+/g, ' ').trim().toLocaleLowerCase()
+    const avatarPath = (value) => {
+      const text = String(value || '').trim()
+      if (!text) return ''
+      try { return new URL(text, location.href).pathname } catch (_) { return text.split('?')[0].split('#')[0] }
+    }
+    const hash = (value) => {
+      let h = 0xcbf29ce484222325n
+      for (const byte of new TextEncoder().encode(value)) { h ^= BigInt(byte); h = BigInt.asUintN(64, h * 0x100000001b3n) }
+      return h.toString(16).padStart(16, '0')
+    }
+    const keyOf = (name, avatar) => {
+      const normalized = normalizeName(name)
+      if (!normalized) return null
+      return hash(normalized + '\\u0000' + avatarPath(avatar))
+    }
+    const read = () => {
+      try {
+        const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+        return Array.isArray(value) ? value : []
+      } catch (_) { return [] }
+    }
+    const write = () => {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(hidden.values()))) } catch (_) {}
+    }
+    const hidden = new Map(${serialized}.map((item) => [item.key, item]))
+    for (const item of read()) {
+      if (!item || !/^[0-9a-f]{16}$/.test(String(item.key || '')) || !item.label) continue
+      if (!hidden.has(item.key)) hidden.set(item.key, { key: item.key, label: String(item.label).slice(0, 100) })
+    }
+    const blocks = () => Array.from(document.querySelectorAll('.messageWrapper:not(.messageWrapper--control):not(.messageWrapper--widget)'))
+    const authorName = (block) => {
+      const marked = block.getAttribute('max-electron-author')
+      if (marked) return String(marked).replace(/\\s+/g, ' ').trim()
+      const header = block.querySelector('[data-author-color]')
+      if (header) {
+        const text = String(header.textContent || '').replace(/\\s+/g, ' ').trim()
+        if (text) return text
+      }
+      const avatar = block.querySelector('.authorAvatar')
+      return String((avatar && avatar.getAttribute('aria-label')) || '').trim()
+    }
+    const authorAvatar = (block) => {
+      const image = block.querySelector('.authorAvatar img')
+      return image ? (image.currentSrc || image.src || '') : ''
+    }
+    const apply = () => {
+      let inherited = null
+      for (const block of blocks()) {
+        if (block.classList.contains('messageWrapper--isOut')) inherited = null
+        const name = authorName(block)
+        const key = name ? keyOf(name, authorAvatar(block)) : inherited
+        block.classList.toggle(HIDDEN, !!(enabled && key && hidden.has(key)))
+        if (name) inherited = key
+      }
+    }
+    const sync = (value, entries) => {
+      enabled = value === true
+      for (const item of entries || []) {
+        if (item && /^[0-9a-f]{16}$/.test(item.key || '') && item.label && !hidden.has(item.key)) hidden.set(item.key, item)
+      }
+      apply()
+      render()
+    }
+    const hide = (block) => {
+      const label = authorName(block)
+      const key = keyOf(label, authorAvatar(block))
+      if (!key || !label) return false
+      hidden.set(key, { key, label: label.slice(0, 100) })
+      write()
+      apply()
+      render()
+      return true
+    }
+    const restore = (key) => {
+      hidden.delete(key)
+      write()
+      apply()
+      render()
+    }
+    const clear = () => {
+      hidden.clear()
+      write()
+      apply()
+      render()
+    }
+    const ensureStyle = () => {
+      if (document.getElementById(STYLE_ID)) return
+      const style = document.createElement('style')
+      style.id = STYLE_ID
+      style.textContent = [
+        '.' + HIDDEN + '{display:none !important}',
+        '[' + BUTTON + ']{display:none;margin-left:6px;padding:0 5px;border:0;border-radius:4px;',
+        'background:rgba(127,127,127,.22);color:inherit;font:inherit;line-height:16px;cursor:pointer}',
+        '.messageWrapper:hover [' + BUTTON + ']{display:inline-block}',
+        '.max-electron-senders-toggle{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:0 8px;',
+        'height:22px;border:1px solid rgba(127,127,127,.4);border-radius:11px;background:transparent;',
+        'color:inherit;font:inherit;font-size:12px;cursor:pointer;pointer-events:auto}',
+        '.max-electron-senders-panel{position:fixed;top:52px;right:16px;z-index:2147483646;max-width:320px;',
+        'max-height:60vh;overflow:auto;padding:10px 12px;border-radius:10px;border:1px solid rgba(127,127,127,.35);',
+        'background:rgba(28,28,30,.92);color:#f2f2f2;font:13px/1.45 system-ui,sans-serif;',
+        'box-shadow:0 10px 30px rgba(0,0,0,.35)}',
+        '.max-electron-senders-panel[hidden]{display:none}',
+        '.max-electron-senders-panel strong{display:block;margin-bottom:6px}',
+        '.max-electron-senders-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0}',
+        '.max-electron-senders-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+        '.max-electron-senders-row button,.max-electron-senders-clear{padding:2px 8px;border:1px solid rgba(255,255,255,.35);',
+        'border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}',
+        '.max-electron-senders-clear{margin-top:8px;width:100%}'
+      ].join('')
+      document.head.appendChild(style)
+    }
+    const panel = () => document.getElementById('max-electron-senders-panel')
+    const render = () => {
+      const box = panel()
+      if (!box) return
+      box.textContent = ''
+      const title = document.createElement('strong')
+      title.textContent = 'Скрытые отправители'
+      box.appendChild(title)
+      if (!hidden.size) {
+        const empty = document.createElement('div')
+        empty.textContent = 'Список пуст'
+        box.appendChild(empty)
+        return
+      }
+      for (const item of hidden.values()) {
+        const row = document.createElement('div')
+        row.className = 'max-electron-senders-row'
+        const label = document.createElement('span')
+        label.textContent = item.label
+        const show = document.createElement('button')
+        show.type = 'button'
+        show.textContent = 'Показать'
+        show.setAttribute('data-sender-key', item.key)
+        row.appendChild(label)
+        row.appendChild(show)
+        box.appendChild(row)
+      }
+      const clearAll = document.createElement('button')
+      clearAll.type = 'button'
+      clearAll.className = 'max-electron-senders-clear'
+      clearAll.textContent = 'Очистить список'
+      clearAll.setAttribute('data-senders-clear', '1')
+      box.appendChild(clearAll)
+    }
+    const ensureUi = () => {
+      ensureStyle()
+      if (!document.getElementById('max-electron-senders-panel')) {
+        const box = document.createElement('div')
+        box.id = 'max-electron-senders-panel'
+        box.className = 'max-electron-senders-panel'
+        box.hidden = true
+        box.addEventListener('click', (event) => {
+          const target = event.target
+          if (!target || typeof target.getAttribute !== 'function') return
+          if (target.getAttribute('data-senders-clear')) { event.preventDefault(); clear(); return }
+          const key = target.getAttribute('data-sender-key')
+          if (key) { event.preventDefault(); restore(key) }
+        })
+        document.body.appendChild(box)
+      }
+      if (document.getElementById('max-electron-senders-toggle')) return
+      const anchor = document.getElementById('max-shell-actions')
+      const toggle = document.createElement('button')
+      toggle.type = 'button'
+      toggle.id = 'max-electron-senders-toggle'
+      toggle.className = 'max-electron-senders-toggle'
+      toggle.title = 'Скрытые отправители'
+      toggle.textContent = 'Фильтр'
+      toggle.addEventListener('click', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        const box = panel()
+        if (!box) return
+        box.hidden = !box.hidden
+        if (!box.hidden) render()
+      })
+      if (anchor) anchor.appendChild(toggle)
+      else {
+        toggle.style.position = 'fixed'
+        toggle.style.top = '6px'
+        toggle.style.right = '16px'
+        toggle.style.zIndex = '2147483646'
+        toggle.style.background = 'rgba(127,127,127,.22)'
+        document.body.appendChild(toggle)
+      }
+    }
+    const decorate = () => {
+      for (const block of blocks()) {
+        const name = authorName(block)
+        if (!name || block.querySelector('[' + BUTTON + ']')) continue
+        const header = block.querySelector('[data-author-color]')
+        if (!header) continue
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.setAttribute(BUTTON, '1')
+        button.textContent = '\u00d7'
+        button.title = 'Скрыть сообщения этого отправителя'
+        header.appendChild(button)
+        block.setAttribute('max-electron-author', name)
+      }
+    }
+    document.addEventListener('click', (event) => {
+      const target = event.target
+      if (!target || typeof target.closest !== 'function') return
+      const button = target.closest('[' + BUTTON + ']')
+      if (!button) return
+      const block = button.closest('.messageWrapper')
+      if (!block) return
+      event.preventDefault()
+      event.stopPropagation()
+      hide(block)
+    }, true)
+    new MutationObserver(() => { ensureUi(); decorate(); apply() })
+      .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'aria-label'] })
+    window.__maxSenderFilter = { sync, apply, hide, restore, clear, hidden: () => Array.from(hidden.values()) }
+    ensureUi()
+    decorate()
+    apply()
+    render()
+    return 'installed'
+  })()`
+}
+
+module.exports = { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, readX11EnvironmentFromSession, x11DisplayEnvironment, readX11EnvironmentFromProcess, handlePopoutFullscreenKey, chatPopoutScript, stableSenderHash, normalizeSenderName, senderAvatarPath, senderFilterKey, normalizeHiddenSenders, senderFilterScript }

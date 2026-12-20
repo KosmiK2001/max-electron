@@ -6,7 +6,7 @@
 
 const { app, BrowserWindow, Tray, Menu, MenuItem, nativeImage, shell, session, ipcMain } = require('electron')
 const fs = require('fs')
-const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, x11DisplayEnvironment, handlePopoutFullscreenKey } = require('./features')
+const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript, senderFilterScript, normalizeHiddenSenders, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, x11DisplayEnvironment, handlePopoutFullscreenKey } = require('./features')
 const { join } = require('path')
 
 // Electron may sanitize the process environment after startup. Keep only the
@@ -113,6 +113,8 @@ const DEFAULTS = {
   theme: 'system',
   openChatShortcut: true,
   openChatFullscreen: false,
+  hiddenSenders: [],       // список скрытых отправителей (локальный фильтр)
+  hideSelectedSenders: true, // применять локальный фильтр отправителей
   bounds: null             // {x,y,width,height,maximized}
 }
 
@@ -126,6 +128,8 @@ function loadConfig () {
   config.theme = normalizeTheme(config.theme)
   config.openChatShortcut = config.openChatShortcut !== false
   config.openChatFullscreen = config.openChatFullscreen === true
+  config.hiddenSenders = normalizeHiddenSenders(config.hiddenSenders)
+  config.hideSelectedSenders = config.hideSelectedSenders !== false
   return config
 }
 
@@ -469,8 +473,9 @@ function injectTitlebar (win) {
   Promise.resolve()
     .then(() => wc.insertCSS(TB_CSS))
     .then(() => wc.executeJavaScript(TB_JS, false))
+    .then(() => wc.executeJavaScript(senderFilterScript(state.config.hiddenSenders, state.config.hideSelectedSenders), false))
     .then((r) => { if (r === 'no-body') setTimeout(() => injectTitlebar(win), 150) })
-    .catch((e) => console.error('[max-electron] inject titlebar:', e && e.message))
+    .catch((e) => console.error('[max-electron] inject titlebar/filter:', e && e.message))
 
   // --- Счётчик непрочитанных СООБЩЕНИЙ: инжект watcher'а в страницу ---
   injectUnreadWatcher(win)
@@ -624,9 +629,11 @@ function openChatWindow (url, title) {
   }
   const installChatView = () => {
     if (chat.isDestroyed() || !isTrusted(chat.webContents.getURL())) return
-    chat.webContents.executeJavaScript(chatPopoutScript(state.config.theme), false).catch((e) => {
-      console.error('[max-electron] inject chat-only view:', e && e.message)
-    })
+    chat.webContents.executeJavaScript(chatPopoutScript(state.config.theme), false)
+      .then(() => chat.webContents.executeJavaScript(senderFilterScript(state.config.hiddenSenders, state.config.hideSelectedSenders), false))
+      .catch((e) => {
+        console.error('[max-electron] inject chat-only view/filter:', e && e.message)
+      })
   }
   chat.webContents.on('will-navigate', (event, nextUrl) => {
     if (!isTrusted(nextUrl)) { event.preventDefault(); shell.openExternal(nextUrl) }
@@ -821,6 +828,12 @@ function settingsSubmenu () {
       type: 'checkbox',
       checked: c.openChatFullscreen,
       click: (item) => { c.openChatFullscreen = item.checked; saveConfig(); refreshMenus() }
+    },
+    {
+      label: 'Скрывать выбранных отправителей',
+      type: 'checkbox',
+      checked: c.hideSelectedSenders,
+      click: (item) => setHideSelectedSenders(item.checked)
     }
   ]
 }
@@ -849,6 +862,18 @@ function setOpenChatShortcut (enabled) {
     state.win.webContents.executeJavaScript(openChatDevtoolsScript(state.config.openChatShortcut), false)
       .then((result) => console.info('[max-electron] Alt+W handler:', result))
       .catch((e) => console.error('[max-electron] update Alt+W handler:', e && e.message))
+  }
+  refreshMenus()
+}
+
+function setHideSelectedSenders (enabled) {
+  state.config.hideSelectedSenders = !!enabled
+  saveConfig()
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed() || !isTrusted(win.webContents.getURL())) continue
+    win.webContents.executeJavaScript(senderFilterScript(state.config.hiddenSenders, state.config.hideSelectedSenders), false).catch((e) => {
+      console.error('[max-electron] update sender filter:', e && e.message)
+    })
   }
   refreshMenus()
 }
