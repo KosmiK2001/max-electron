@@ -501,6 +501,31 @@ function senderFilterScript (hiddenSenders, enabled = true) {
       }
       return candidates[0] || null
     }
+    const PREVIEW_FALLBACK = 'max-electron-sender-preview-fallback'
+    const previewCache = new Map()
+    // Последнее видимое (не скрытое фильтром) сообщение открытого чата:
+    // им заменяем пустое превью в списке, когда последнее сообщение скрыто.
+    const visibleChatSnippet = () => {
+      let scroller = null
+      try {
+        for (const node of Array.from(document.querySelectorAll('[class*="ScrollListScrollable"]'))) {
+          if (node.querySelector && node.querySelector('.messageWrapper')) { scroller = node; break }
+        }
+      } catch (_) {}
+      if (!scroller) return ''
+      const list = Array.from(scroller.querySelectorAll('.messageWrapper:not(.messageWrapper--control):not(.messageWrapper--widget)'))
+      for (let i = list.length - 1; i >= 0; i--) {
+        const block = list[i]
+        if (block.classList.contains(HIDDEN)) continue
+        const content = block.querySelector('.message') || block
+        let text = tidy(content.textContent)
+        if (!text) continue
+        if (text.length > 300) text = text.slice(0, 300)
+        const author = block.classList.contains('messageWrapper--isOut') ? 'Вы' : authorName(block)
+        return author ? author + ': ' + text : text
+      }
+      return ''
+    }
     const applyChatList = () => {
       let cells = []
       try { cells = Array.from(document.querySelectorAll(CHAT_CELL_SELECTOR)) } catch (_) { cells = [] }
@@ -509,9 +534,11 @@ function senderFilterScript (hiddenSenders, enabled = true) {
       for (const cell of cells) {
         const previewNode = chatPreviewNode(cell)
         let hide = false
+        let titleText = ''
         if (names) {
           const titleNode = cell.querySelector('.title') || cell.querySelector('h3')
-          const title = normalizeName(titleNode ? titleNode.textContent : '')
+          titleText = titleNode ? tidy(titleNode.textContent) : ''
+          const title = normalizeName(titleText)
           const preview = previewNode ? tidy(previewNode.textContent).replace(SILENT_SUFFIX, '') : ''
           if (title && names.has(title)) hide = true
           else {
@@ -522,7 +549,30 @@ function senderFilterScript (hiddenSenders, enabled = true) {
             }
           }
         }
-        if (previewNode && previewNode.classList) previewNode.classList.toggle(HIDDEN_PREVIEW, hide)
+        if (!previewNode || !previewNode.classList) continue
+        previewNode.classList.toggle(HIDDEN_PREVIEW, hide)
+        const existing = typeof previewNode.querySelector === 'function' ? previewNode.querySelector('.' + PREVIEW_FALLBACK) : null
+        let fallbackText = ''
+        if (hide) {
+          if (cell.classList.contains('cell--selected')) {
+            fallbackText = visibleChatSnippet()
+            if (fallbackText && titleText) previewCache.set(titleText, fallbackText)
+          } else if (titleText && previewCache.has(titleText)) {
+            fallbackText = previewCache.get(titleText)
+          }
+        }
+        if (fallbackText) {
+          let node = existing
+          if (!node) {
+            node = document.createElement('span')
+            node.className = PREVIEW_FALLBACK
+            node.setAttribute('aria-hidden', 'true')
+            previewNode.appendChild(node)
+          }
+          if (node.textContent !== fallbackText) node.textContent = fallbackText
+        } else if (existing && existing.parentNode && typeof existing.parentNode.removeChild === 'function') {
+          existing.parentNode.removeChild(existing)
+        }
       }
     }
     const sync = (value, entries) => {
@@ -564,7 +614,10 @@ function senderFilterScript (hiddenSenders, enabled = true) {
       style.textContent = [
         '.messageWrapper{position:relative}',
         '.' + HIDDEN + '{display:none !important}',
-        '.' + HIDDEN_PREVIEW + '{visibility:hidden !important}',
+        '.' + HIDDEN_PREVIEW + '{visibility:hidden !important;position:relative !important}',
+        '.' + PREVIEW_FALLBACK + '{visibility:visible !important;position:absolute !important;left:0;top:0;right:0;',
+        'max-height:100%;overflow:hidden;display:-webkit-box !important;-webkit-line-clamp:2;-webkit-box-orient:vertical;',
+        'white-space:normal;pointer-events:none;color:inherit;font:inherit}',
         '[' + BUTTON + ']{position:absolute;top:2px;right:4px;z-index:5;opacity:0;pointer-events:none;',
         'padding:0 5px;border:0;border-radius:4px;background:rgba(127,127,127,.35);color:inherit;',
         'font:inherit;line-height:16px;cursor:pointer;transition:opacity .12s}',

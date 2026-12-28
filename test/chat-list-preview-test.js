@@ -40,13 +40,14 @@ class FakeElement {
   get id () { return this._id }
   set textContent (value) { this._text = String(value); this.children = [] }
   get textContent () {
-    if (this.children.length) return this.children.map((child) => child.textContent).join('')
+    if (this.children.length) return (this._text || '') + this.children.map((child) => child.textContent).join('')
     return this._text
   }
 
   setAttribute (name, value) { this.attributes[name] = String(value) }
   getAttribute (name) { return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null }
   appendChild (child) { child.parentElement = this; this.children.push(child); return child }
+  removeChild (child) { const i = this.children.indexOf(child); if (i >= 0) { this.children.splice(i, 1); child.parentElement = null }; return child }
   append (...children) { for (const child of children) this.appendChild(child) }
   get firstElementChild () { return this.children[0] || null }
   addEventListener (name, callback) { (this.listeners[name] ||= []).push(callback) }
@@ -71,14 +72,25 @@ class FakeElement {
   }
 
   querySelectorAll (selector) {
-    if (String(selector).startsWith('.messageWrapper')) return []
+    const sel = String(selector)
+    if (sel.includes('messageWrapper')) {
+      const out = []
+      const walk = (node) => {
+        for (const child of node.children) {
+          if (child.classList.contains('messageWrapper')) out.push(child)
+          walk(child)
+        }
+      }
+      walk(this)
+      return out
+    }
     return []
   }
 }
 
-function makeCell ({ title, preview }) {
+function makeCell ({ title, preview, selected = false }) {
   const document = { elements: new Map() }
-  const cell = new FakeElement('button', document, 'cell svelte-abc123')
+  const cell = new FakeElement('button', document, 'cell svelte-abc123' + (selected ? ' cell--selected' : ''))
   const titleNode = new FakeElement('h3', document, 'title svelte-abc123')
   // как в реальном DOM: внутри h3.title есть span.name > span.text (имя чата)
   const nameNode = new FakeElement('span', document, 'name svelte-abc123')
@@ -93,20 +105,36 @@ function makeCell ({ title, preview }) {
   return { cell, titleNode, titleText, previewNode }
 }
 
-function createPage ({ cells = [], hidden = [], enabled = true } = {}) {
+function createPage ({ cells = [], hidden = [], enabled = true, messages = [] } = {}) {
   const document = {
     elements: new Map(),
     listeners: {},
     createElement (tag) { return new FakeElement(tag, document) },
     getElementById (id) { return document.elements.get(id) || null },
     querySelectorAll (selector) {
-      if (String(selector).includes('scrollListScrollable') || selector === '.cell') return cells.map((item) => item.cell)
+      const sel = String(selector)
+      if (sel.includes('ScrollListScrollable')) return scroller ? [scroller] : []
+      if (sel === '.cell') return cells.map((item) => item.cell)
       return []
     },
     addEventListener (name, callback) { (document.listeners[name] ||= []).push(callback) }
   }
   document.head = new FakeElement('head', document)
   document.body = new FakeElement('body', document)
+  let scroller = null
+  if (messages.length) {
+    scroller = new FakeElement('div', document, 'scrollable scrollListScrollable windowChatScrollListScrollable svelte-x')
+    for (const msg of messages) {
+      const cls = 'messageWrapper' + (msg.out ? ' messageWrapper--isOut' : '') + (msg.hidden ? ' max-electron-hidden-sender' : '')
+      const block = new FakeElement('div', document, cls)
+      if (msg.author) block.setAttribute('max-electron-author', msg.author)
+      const content = new FakeElement('div', document, 'message')
+      content.textContent = msg.text
+      block.appendChild(content)
+      scroller.appendChild(block)
+    }
+    document.body.appendChild(scroller)
+  }
   const store = new Map()
   const key = senderFilterKey('Иван Петров', 'https://i.oneme.ru/avatars/u-1')
   if (hidden.length) store.set('__max_electron_hidden_senders_v1', JSON.stringify(hidden))
@@ -184,4 +212,72 @@ test('список чатов: промах по .text в заголовке н�
   page.filter.apply()
   assert.equal(hidden.previewNode.classList.contains(PREVIEW_CLASS), true)
   assert.equal(hidden.titleText.classList.contains(PREVIEW_CLASS), false)
+})
+
+test('список чатов: вместо скрытого превью — последнее видимое сообщение открытого чата', () => {
+  const selected = makeCell({ title: 'пр-кт. Победы, д. 60', preview: 'Информер: Отключение электроэнергии', selected: true })
+  const page = createPage({
+    cells: [selected],
+    hidden: [{ key: senderFilterKey('Информер', ''), label: 'Информер' }],
+    messages: [
+      { author: 'Наталья (МС)', text: 'Фото ПОСЛЕ уборки' },
+      { author: 'Сообщение_в_группы_МКД', text: 'Тестовое сообщение для проверки рассылки' },
+      { author: 'Информер', text: 'Отключение электроэнергии', hidden: true }
+    ]
+  })
+  page.filter.apply()
+  assert.equal(selected.previewNode.classList.contains(PREVIEW_CLASS), true)
+  const fallback = selected.previewNode.querySelector('.max-electron-sender-preview-fallback')
+  assert.ok(fallback, 'должна появиться подмена превью')
+  assert.equal(fallback.textContent, 'Сообщение_в_группы_МКД: Тестовое сообщение для проверки рассылки')
+})
+
+test('список чатов: своё сообщение в подмене — с «Вы: », а без видимых — пусто', () => {
+  const selected = makeCell({ title: 'Чат', preview: 'Информер: реклама', selected: true })
+  const page = createPage({
+    cells: [selected],
+    hidden: [{ key: senderFilterKey('Информер', ''), label: 'Информер' }],
+    messages: [
+      { out: true, text: 'мой ответ' },
+      { author: 'Информер', text: 'реклама', hidden: true }
+    ]
+  })
+  page.filter.apply()
+  const fallback = selected.previewNode.querySelector('.max-electron-sender-preview-fallback')
+  assert.equal(fallback.textContent, 'Вы: мой ответ')
+
+  const empty = makeCell({ title: 'Чат2', preview: 'Информер: спам', selected: true })
+  const page2 = createPage({
+    cells: [empty],
+    hidden: [{ key: senderFilterKey('Информер', ''), label: 'Информер' }],
+    messages: [{ author: 'Информер', text: 'спам', hidden: true }]
+  })
+  page2.filter.apply()
+  assert.equal(empty.previewNode.querySelector('.max-electron-sender-preview-fallback'), null)
+})
+
+test('список чатов: в закрытом чате подмена берётся из кэша после просмотра', () => {
+  const hiddenList = [{ key: senderFilterKey('Информер', ''), label: 'Информер' }]
+  const shown = makeCell({ title: 'Рабочий чат', preview: 'Информер: реклама', selected: true })
+  const page = createPage({
+    cells: [shown],
+    hidden: hiddenList,
+    messages: [
+      { author: 'Коллега', text: 'привет' },
+      { author: 'Информер', text: 'реклама', hidden: true }
+    ]
+  })
+  page.filter.apply()
+  assert.equal(shown.previewNode.querySelector('.max-electron-sender-preview-fallback').textContent, 'Коллега: привет')
+
+  const other = makeCell({ title: 'Рабочий чат', preview: 'Информер: реклама' })
+  const page2 = createPage({ cells: [other], hidden: hiddenList })
+  // кэш живёт в замыкании страницы — проверяем на той же странице
+  page.document.querySelectorAll = (selector) => {
+    if (String(selector).includes('ScrollListScrollable')) return page.document.body.children.filter((c) => c.classList.contains('scrollListScrollable'))
+    if (selector === '.cell') return [shown.cell, other.cell]
+    return []
+  }
+  page.filter.apply()
+  assert.equal(other.previewNode.querySelector('.max-electron-sender-preview-fallback').textContent, 'Коллега: привет')
 })
