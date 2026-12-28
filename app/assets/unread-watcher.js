@@ -41,6 +41,8 @@
     return 0
   }
 
+  const SIZES = Object.keys(BASE).map(Number).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b)
+
   function renderTray (n, size) {
     const base = BASE[String(size)]
     if (!base) return Promise.resolve(null)
@@ -54,26 +56,34 @@
         ctx.clearRect(0, 0, size, size)
         ctx.drawImage(img, 0, 0, size, size)
         if (n > 0) {
-          // бейдж — компактный кружок в правом верхнем углу (~1/3 значка),
-          // а не на весь значок
-          const r = Math.round(size * 0.34)
-          const cx = size - r
-          const cy = r
+          // На 16-пиксельной иконке (трей Windows) угловой кружок с цифрой
+          // после системного даунскейла не читается: цифра превращается в
+          // светлое пятно. Поэтому для size <= 16 рисуем красный диск почти
+          // на всю иконку с крупной цифрой по центру. На 24+ (MATE) оставляем
+          // привычный уголок, чтобы сама иконка оставалась видна.
+          const compact = size <= 16
+          const r = compact ? Math.round(size * 0.45) : Math.round(size * 0.34)
+          const cx = compact ? Math.round(size / 2) : size - r
+          const cy = compact ? Math.round(size / 2) : r
           ctx.fillStyle = '#DD2C00'
           ctx.beginPath()
           ctx.arc(cx, cy, r, 0, Math.PI * 2)
           ctx.fill()
-          ctx.lineWidth = Math.max(1, Math.round(size * 0.05))
-          ctx.strokeStyle = '#ffffff'
-          ctx.stroke()
-          const label = n > 99 ? '99+' : String(n)
+          const label = n > 99 ? (compact ? '99' : '99+') : String(n)
+          if (!compact) {
+            ctx.lineWidth = Math.max(1, Math.round(size * 0.05))
+            ctx.strokeStyle = '#ffffff'
+            ctx.stroke()
+          }
           // шрифт по числу символов: 1 цифра крупнее, 3 — мельче
-          const scale = label.length === 1 ? 0.5 : (label.length === 2 ? 0.44 : 0.34)
+          const scale = compact
+            ? (label.length === 1 ? 0.62 : (label.length === 2 ? 0.48 : 0.38))
+            : (label.length === 1 ? 0.5 : (label.length === 2 ? 0.44 : 0.34))
           ctx.fillStyle = '#ffffff'
           ctx.font = 'bold ' + Math.round(size * scale) + 'px sans-serif'
           ctx.textAlign = 'center'
           ctx.textBaseline = 'middle'
-          ctx.fillText(label, cx, cy + Math.round(size * 0.015))
+          ctx.fillText(label, cx, cy + Math.round(size * 0.02))
         }
         resolve(c.toDataURL('image/png'))
       }
@@ -87,10 +97,12 @@
     const n = countMessages()
     if (n === last) return
     last = n
-    const icon24 = await renderTray(n, 24)
-    const icon48 = await renderTray(n, 48)
+    const icons = {}
+    for (const size of SIZES) icons[size] = await renderTray(n, size)
+    const icon1x = SIZES.length ? icons[SIZES[0]] : null
+    const icon2x = SIZES.length > 1 ? icons[SIZES[1]] : null
     if (window.maxShell && typeof window.maxShell.setUnread === 'function') {
-      window.maxShell.setUnread({ n, icon24, icon48 })
+      window.maxShell.setUnread({ n, icon1x, icon2x })
     }
   }
 

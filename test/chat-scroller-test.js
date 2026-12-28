@@ -46,6 +46,7 @@ class El {
     // поддержка '.cls' и списка селекторов через запятую с '[attr]'
     return sel.split(',').map((s) => s.trim()).filter(Boolean).some((s) => {
       if (s.startsWith('.')) return this.className.split(/\s+/).includes(s.slice(1))
+      if (s.startsWith('[class*="')) return this.className.includes(s.slice(9, -2))
       if (s.startsWith('[role="')) return this.attrs.get('role') === s.slice(7, -1)
       if (s.startsWith('[') && s.endsWith(']')) return this.attrs.has(s.slice(1, -1))
       if (s.startsWith('#')) return this.attrs.get('id') === s.slice(1)
@@ -82,9 +83,9 @@ const getComputedStyle = (el) => ({ overflowY: el.overflowY })
 
 // ------------------------------- сборка мира -------------------------------
 // Чат: H=400 вьюпорт, 8 сообщений высотой 100 => scrollHeight 800, max 400.
-function makeChat ({ id, heights, viewH = 400, inModal = false, withMessages = true, top = 100, indexed = true }) {
+function makeChat ({ id, heights, viewH = 400, inModal = false, withMessages = true, top = 100, indexed = true, scrollerClass = 'scrollListScrollable' }) {
   const total = heights.reduce((a, b) => a + b, 0)
-  const sc = new El('div', 'scrollListScrollable')
+  const sc = new El('div', scrollerClass)
   sc.clientHeight = viewH
   sc.clientWidth = 600
   sc.scrollHeight = total
@@ -318,6 +319,32 @@ check('клик мимо кнопок ничего не считает', API.deb
 cbtn.scrollTop = 0; layout(cbtn)
 delegated({ target: btnUp })
 check('клик на самом верху -> at-edge, счётчик растёт', [API.debug().last.why, API.debug().clicks], ['at-edge', d2.clicks + 1])
+
+// 10b. РЕГРЕСС (Windows 1.0.26): в актуальной разметке история чата —
+//      `windowChatScrollListScrollable`, а `.scrollListScrollable` есть только
+//      у бокового списка чатов (там нет .messageWrapper). Пикер обязан
+//      находить историю по подстроке класса, иначе кнопки прокрутки мертвы.
+body.children = []
+const sidebar = new El('div', 'scrollable scrollListScrollable svelte-1pm5czv')
+sidebar.clientHeight = 600; sidebar.scrollHeight = 1200; sidebar.overflowY = 'auto'
+const sbw = new El('div'); const sbc = new El('div', 'scrollListContent'); sbw.append(sbc); sidebar.append(sbw)
+const sbItem = new El('div'); sbItem.setAttribute('data-index', 0); sbItem.append(new El('div', 'chatRow'))
+sbc.append(sbItem)
+sidebar.scrollTop = 0
+body.append(sidebar)
+const winChat = makeChat({ id: 'winChat', heights: [100, 100, 100, 100, 100, 100, 100, 100], indexed: false, scrollerClass: 'scrollable windowChatScrollListScrollable svelte-1pm5czv' })
+const dw = API.debug()
+check('история в windowChatScrollListScrollable найдена (сайдбар без сообщений не мешает)',
+  [dw.scrollables, dw.withMessages, dw.picked, dw.itemsVia, dw.items], [2, 1, true, 'message-wrapper', 8])
+winChat.scrollTop = 200; layout(winChat)
+const beforeW = winChat.scrollTop
+API.step(-1)
+check('шаг по сообщению в windowChatScrollListScrollable работает',
+  [winChat.scrollTop < beforeW, API.debug().last.why], [true, 'ok'])
+const sbBefore = sidebar.scrollTop
+API.click(1)
+check('клик кнопки крутит историю, а не список чатов', [winChat.scrollTop > 100, sidebar.scrollTop === sbBefore], [true, true])
+body.children = []
 
 // 11. СТРЕЛКИ (ArrowUp/ArrowDown) = одно сообщение. Главный кейс: после
 //     клика по чату фокус держит `div.openedChat[tabindex=-1]` — не-

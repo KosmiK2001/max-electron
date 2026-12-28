@@ -100,8 +100,15 @@
   // .messageWrapper. Модалки (multipins, поиск по чату) тоже рендерят
   // сообщения через ScrollList — при открытой модалке выбираем её список,
   // иначе прокрутка уходила бы в чат за спиной у диалога.
+  // В актуальном web.max.ru история чата рендерится списком с классом
+  // `windowChatScrollListScrollable` (а боковой список чатов — со старым
+  // `scrollListScrollable`). Берём оба: по подстроке класс-токена, иначе
+  // пикер находил только сайдбар без единого .messageWrapper и кнопки
+  // прокрутки молча выключались (Windows-сборка, 1.0.26).
+  const SCROLLER_SEL = '.scrollListScrollable, [class*="ScrollListScrollable"]'
+
   function pickScroller () {
-    const all = Array.prototype.slice.call(document.querySelectorAll('.scrollListScrollable'))
+    const all = Array.prototype.slice.call(document.querySelectorAll(SCROLLER_SEL))
       .filter((el) => visible(el) && el.querySelector('.messageWrapper'))
     if (!all.length) return null
     const modal = all.filter((el) => el.closest(MODAL))
@@ -308,7 +315,7 @@
   // web.max.ru сменит разметку и фича «умрёт молча» — видно сразу, какой
   // предположительный селектор перестал совпадать.
   function debug () {
-    const all = Array.prototype.slice.call(document.querySelectorAll('.scrollListScrollable'))
+    const all = Array.prototype.slice.call(document.querySelectorAll(SCROLLER_SEL))
     const sc = pickScroller()
     const { list, via } = sc ? itemsOf(sc) : { list: [], via: 'none' }
     return {

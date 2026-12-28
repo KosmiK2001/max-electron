@@ -121,6 +121,17 @@ const DEFAULTS = {
   bounds: null             // {x,y,width,height,maximized}
 }
 
+// Диагностика для разбора платформенных проблем (MAX_ELECTRON_DIAG=1):
+// пишет события трея/счётчика в ~/.cache/max-electron/diag.log.
+function diagLog (event, data) {
+  if (!process.env.MAX_ELECTRON_DIAG) return
+  try {
+    const dir = join(app.getPath('home'), '.cache', 'max-electron')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.appendFileSync(join(dir, 'diag.log'), JSON.stringify(Object.assign({ t: new Date().toISOString(), event }, data || {})) + '\n')
+  } catch (_) {}
+}
+
 function loadConfig () {
   let config
   try {
@@ -149,8 +160,8 @@ const state = {
   tray: null,
   unread: 0,          // непрочитанные ЧАТЫ (из заголовка окна)
   unreadMessages: 0,  // непрочитанные СООБЩЕНИЯ (из DOM, сумма бейджей чатов)
-  trayUnreadIcon24: '',  // отрисованная рендером иконка трея с цифрой (1x)
-  trayUnreadIcon48: '',  // то же 2x
+  trayUnreadIcon1x: '',  // отрисованная рендером иконка трея с цифрой (1x)
+  trayUnreadIcon2x: '',  // то же 2x
   pageReady: false,      // страница отрисована (ready-to-show)
   wantShow: false,       // просили показать окно до готовности страницы
   forceQuit: false
@@ -552,6 +563,11 @@ function trayBaseDataURLs () {
     const img = nativeImage.createFromPath(ICONS.tray2x)
     return img.isEmpty() ? '' : img.toDataURL()
   }
+  // Windows рисует иконку трея 16x16 (32x32 при HiDPI), а не 24x24, как
+  // панель MATE: с 24-пиксельной картинкой бейдж с цифрой после даунскейла
+  // превращался в красное пятно без читаемого числа. Поэтому рендер получает
+  // те размеры, которые реально нужны платформе.
+  if (process.platform === 'win32') return { 16: one(), 32: two() }
   return { 24: one(), 48: two() }
 }
 
@@ -702,8 +718,9 @@ function openChatWindow (url, title) {
 // Приём числа непрочитанных сообщений от watcher'а в странице
 function onUnreadMessages (p) {
   if (!p || typeof p.n !== 'number') return
-  if (p.icon24) state.trayUnreadIcon24 = p.icon24
-  if (p.icon48) state.trayUnreadIcon48 = p.icon48
+  if (p.icon1x) state.trayUnreadIcon1x = p.icon1x
+  if (p.icon2x) state.trayUnreadIcon2x = p.icon2x
+  diagLog('unread', { n: p.n, icon1x: (p.icon1x || '').length, icon2x: (p.icon2x || '').length, same: p.n === state.unreadMessages })
   if (p.n === state.unreadMessages) return
   state.unreadMessages = p.n
   updateTrayIcon()
@@ -760,14 +777,15 @@ function updateBadge () {
 }
 
 function updateTrayIcon () {
+  diagLog('tray', { tray: !!state.tray, unread: state.unreadMessages, has1x: !!state.trayUnreadIcon1x, len1x: (state.trayUnreadIcon1x || '').length, len2x: (state.trayUnreadIcon2x || '').length, scale: require('electron').screen.getPrimaryDisplay().scaleFactor })
   if (!state.tray) return
   if (state.unreadMessages > 0) {
     // цифра сообщений отрисована рендером (canvas) — берём готовую иконку
-    const d = state.trayUnreadIcon24
+    const d = state.trayUnreadIcon1x
     if (d) {
       const img = nativeImage.createFromDataURL(d)
       if (!img.isEmpty()) {
-        const hd = state.trayUnreadIcon48
+        const hd = state.trayUnreadIcon2x
         if (hd) {
           const img2 = nativeImage.createFromDataURL(hd)
           if (!img2.isEmpty()) img.addRepresentation({ scaleFactor: 2, dataURL: hd })
@@ -793,6 +811,7 @@ function updateTrayIcon () {
 function createTray () {
   if (state.tray || !state.config.tray) return
   state.tray = new Tray(ICONS.tray)
+  diagLog('createTray', { bounds: state.tray.getBounds(), scale: require('electron').screen.getPrimaryDisplay().scaleFactor })
   state.tray.setContextMenu(buildTrayMenu())
   state.tray.setToolTip(APP_NAME)
   // Левый клик — показать/спрятать (правый — меню).
