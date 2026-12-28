@@ -68,6 +68,7 @@ class El {
   querySelectorAll (sel) { return this.descendants().filter((e) => e.matches(sel)) }
   getBoundingClientRect () { return { top: this.rect.top, bottom: this.rect.top + this.rect.height, height: this.rect.height, width: this.clientWidth } }
   scrollTo ({ top, behavior }) { this.scrolled.push({ top, behavior }); this.scrollTop = top }
+  dispatchEvent (ev) { (this.dispatched ||= []).push(ev); return true }
   get firstElementChild () { return this.children[0] || null }
 }
 
@@ -79,6 +80,9 @@ const document = {
   querySelectorAll (sel) { return body.descendants().filter((e) => e.matches(sel)) }
 }
 const window = {}
+window.WheelEvent = class WheelEvent {
+  constructor (type, init) { this.type = type; Object.assign(this, init || {}) }
+}
 const getComputedStyle = (el) => ({ overflowY: el.overflowY })
 
 // ------------------------------- сборка мира -------------------------------
@@ -344,6 +348,34 @@ check('шаг по сообщению в windowChatScrollListScrollable рабо
 const sbBefore = sidebar.scrollTop
 API.click(1)
 check('клик кнопки крутит историю, а не список чатов', [winChat.scrollTop > 100, sidebar.scrollTop === sbBefore], [true, true])
+body.children = []
+
+// 10c. РЕГРЕСС: «хвост» виртуального списка MAX. Пока приложение считает, что
+//      список прилип к низу (pin/align=bottom), его обработчик scroll
+//      возвращает scrollTop на место после любого внешнего scrollTo — кнопки
+//      титлбара и PageUp/PageDown (фокус вне скролла) при этом «не работают».
+//      Снятие хвоста у приложения делает wheel с deltaY<0; наш шаг обязан
+//      послать его ДО scrollTo.
+body.children = []
+const chatPin = makeChat({ id: 'pin', heights: [100, 100, 100, 100, 100, 100, 100, 100] })
+let wheelSeen = false
+const pinScrollTo = chatPin.scrollTo.bind(chatPin)
+const pinDispatch = chatPin.dispatchEvent.bind(chatPin)
+chatPin.dispatchEvent = (ev) => {
+  if (ev.type === 'wheel' && ev.deltaY < 0) wheelSeen = true
+  return pinDispatch(ev)
+}
+chatPin.scrollTo = (opts) => {
+  const res = pinScrollTo(opts)
+  if (!wheelSeen) chatPin.scrollTop = chatPin.scrollHeight - chatPin.clientHeight // «откат хвоста»
+  return res
+}
+const pinBottom = chatPin.scrollTop
+API.click(-1)
+check('шаг вверх снимает хвост (wheel deltaY<0 до scrollTo) и держится',
+  [wheelSeen, chatPin.scrollTop], [true, pinBottom - 100])
+check('после снятия хвоста шаг вниз работает без новых коллизий',
+  [API.click(1), chatPin.scrollTop], [true, pinBottom])
 body.children = []
 
 // 11. СТРЕЛКИ (ArrowUp/ArrowDown) = одно сообщение. Главный кейс: после

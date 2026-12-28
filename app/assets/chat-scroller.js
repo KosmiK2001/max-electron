@@ -151,6 +151,24 @@
     else sc.scrollTop = top
   }
 
+  // Виртуальный список MAX держит «хвост» (followTail): пока пользователь сам
+  // не прокрутил список, его обработчик scroll на любой внешний scrollTo
+  // возвращает scrollTop обратно к низу (vn() в бандле: pin+align=bottom).
+  // Колесо/клавиши снимают хвост (bn()/xn()), а наши scrollTo — нет: шаг
+  // кнопок титлбара (и PageUp/PageDown из фокуса вне скролла) тут же
+  // откатывался, поэтому казалось, что кнопки не работают. Синтетический
+  // wheel с deltaY<0 не скроллит (синтетическое событие не вызывает
+  // нативного скролла), но проходит через обработчик приложения и снимает
+  // followTail — дальше наш scrollTo держится.
+  function releasePin (sc) {
+    try {
+      const Ev = window.WheelEvent
+      if (typeof Ev !== 'function' || typeof sc.dispatchEvent !== 'function') return false
+      sc.dispatchEvent(new Ev('wheel', { deltaY: -1, bubbles: true, cancelable: false }))
+      return true
+    } catch (_) { return false }
+  }
+
   function maxScroll (sc) {
     return Math.max(0, sc.scrollHeight - sc.clientHeight)
   }
@@ -171,6 +189,7 @@
       const first = Math.max(1, tops[1] - tops[0])
       stepPx = Math.max(1, h - Math.min(first, Math.round(h * 0.25)))
     }
+    releasePin(sc)
     scroll(sc, pageTop(dir, sc.scrollTop, stepPx, maxScroll(sc)), 'instant')
     return true
   }
@@ -191,6 +210,7 @@
     // при любом темпе нажатий.
     const from = sc.scrollTop
     const to = nextTop(dir, from, topsOf(sc, items), maxScroll(sc))
+    releasePin(sc)
     scroll(sc, to, 'instant')
     log.last = { dir, why: to === from ? 'at-edge' : 'ok', via, items: items.length, from: Math.round(from), to }
     return true
