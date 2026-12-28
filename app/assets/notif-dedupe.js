@@ -11,6 +11,10 @@
 // close() (см. метод show в чанках). Поэтому подавленное уведомление заменяем
 // лёгким фейком с этими методами; клик по ПЕРВОМУ (реальному) уведомлению
 // работает как раньше.
+//
+// Здесь же — подавление уведомлений отправителей из локального фильтра
+// («Скрывать выбранных отправителей»): если автор в списке скрытых, сообщение
+// в чате не видно, а уведомление о нём всё равно всплывало.
 (() => {
   if (window.__maxNotifDedupeInstalled) return
   window.__maxNotifDedupeInstalled = true
@@ -22,6 +26,44 @@
 
   function keyOf (title, body) {
     return (title || '') + '\u0001' + (body || '')
+  }
+
+  // --- Скрытые отправители: не показывать уведомления о их сообщениях. ---
+  // Основной матчинг живёт в фильтре (window.__maxSenderFilter.
+  // isHiddenNotification): там же ключи/hash/список. Здесь — вызов и запасной
+  // путь по localStorage, если фильтр ещё не установлен (или поп-аут чата).
+  const HIDDEN_STORAGE_KEY = '__max_electron_hidden_senders_v1'
+  const FILTER_ON_KEY = '__max_electron_sender_filter_on_v1'
+  const SILENT_SUFFIX = /\s*\u{1F515}\s*$/u
+  const norm = (v) => String(v || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLocaleLowerCase()
+
+  function fallbackHiddenNotification (title, body) {
+    try {
+      if (localStorage.getItem(FILTER_ON_KEY) === '0') return false
+      const raw = JSON.parse(localStorage.getItem(HIDDEN_STORAGE_KEY) || '[]')
+      if (!Array.isArray(raw) || !raw.length) return false
+      const names = new Set()
+      const add = (v) => { const n = norm(String(v || '').replace(SILENT_SUFFIX, '')); if (n) names.add(n) }
+      add(title)
+      const m = /^(.{1,80}?):\s/.exec(String(body || ''))
+      if (m) add(m[1])
+      if (!names.size) return false
+      for (const item of raw) {
+        const label = norm(item && item.label)
+        if (label && names.has(label)) return true
+      }
+    } catch (_) {}
+    return false
+  }
+
+  function isHiddenNotification (title, body, icon) {
+    try {
+      const filter = window.__maxSenderFilter
+      if (filter && typeof filter.isHiddenNotification === 'function') {
+        return !!filter.isHiddenNotification(title, body, icon)
+      }
+    } catch (_) {}
+    return fallbackHiddenNotification(title, body)
   }
 
   function fakeNotification () {
@@ -37,8 +79,43 @@
     }
   }
 
+  // Звук уведомления клиент запускает (playSound) в той же синхронной
+  // последовательности, что и new Notification(...): canPush -> playSound ->
+  // show(). Поэтому запоминаем элемент, у которого только что вызвали play(),
+  // и при подавлении уведомления глушим именно его (окно 50 мс — звук
+  // уведомления стартует за микросекунды до конструктора).
+  let recentAudio = null
+  try {
+    const proto = window.HTMLMediaElement && window.HTMLMediaElement.prototype
+    if (proto && typeof proto.play === 'function') {
+      const origPlay = proto.play
+      proto.play = function () {
+        recentAudio = { el: this, at: Date.now() }
+        return origPlay.apply(this, arguments)
+      }
+    }
+  } catch (_) {}
+  function silenceNotificationSound () {
+    if (!recentAudio) return false
+    const { el, at } = recentAudio
+    recentAudio = null
+    if (Date.now() - at > 50) return false
+    try {
+      if (typeof el.pause === 'function') el.pause()
+      if (typeof el.currentTime === 'number') el.currentTime = 0
+      return true
+    } catch (_) { return false }
+  }
+
   function WrappedNotification (title, opts) {
     const body = (opts && opts.body) || ''
+    const icon = (opts && (opts.icon || opts.badge)) || ''
+    // Скрытый отправитель: сообщение в чате отфильтровано, значит и
+    // уведомление о нём показывать не нужно (как и повтор — молча).
+    if (isHiddenNotification(title, body, icon)) {
+      silenceNotificationSound()
+      return fakeNotification()
+    }
     const key = keyOf(title, body)
     const now = Date.now()
     const first = seen.get(key)

@@ -293,3 +293,37 @@ test('main injects the filter on trusted pages only and keeps it out of preload'
   const preload = fs.readFileSync(path.join(__dirname, '../app/preload.js'), 'utf8')
   assert.doesNotMatch(preload, /hiddenSender|senderFilter/i)
 })
+test('фильтр распознаёт уведомления скрытого отправителя (группа и личка)', () => {
+  const key = senderFilterKey('Назойливый Бот', 'https://i.oneme.ru/avatars/bot-1')
+  const stored = [['__max_electron_hidden_senders_v1', JSON.stringify([{ key, label: 'Назойливый Бот' }])]]
+  const page = createPage({ blocks: [messageBlock('Назойливый Бот')], stored })
+  install(page)
+  const filter = page.context.window.__maxSenderFilter
+  // группа: имя отправителя приходит префиксом body «Имя: текст»
+  assert.equal(filter.isHiddenNotification('Группа', 'Назойливый Бот: реклама', 'https://i.oneme.ru/avatars/chat-9?size=300'), true)
+  // личка: в заголовке имя собеседника, body без имени
+  assert.equal(filter.isHiddenNotification('Назойливый Бот', 'привет', 'https://i.oneme.ru/avatars/bot-1?size=300'), true)
+  // тихий заголовок с 🔕
+  assert.equal(filter.isHiddenNotification('Назойливый Бот 🔕', 'привет', ''), true)
+  // чужой отправитель
+  assert.equal(filter.isHiddenNotification('Группа', 'Другой: реклама', ''), false)
+  // совпадение по ключу: имя в уведомлении с другим регистром/пробелами
+  assert.equal(filter.isHiddenNotification('  назойливый   БОТ ', 'привет', 'https://i.oneme.ru/avatars/bot-1'), true)
+  // состояние фильтра сохраняется для обёртки уведомлений
+  assert.equal(filter.enabled(), true)
+  assert.equal(page.store.get('__max_electron_sender_filter_on_v1'), '1')
+})
+
+test('выключенный фильтр не трогает уведомления', () => {
+  const key = senderFilterKey('Назойливый Бот', 'https://i.oneme.ru/avatars/bot-1')
+  const stored = [['__max_electron_hidden_senders_v1', JSON.stringify([{ key, label: 'Назойливый Бот' }])]]
+  const page = createPage({ blocks: [messageBlock('Назойливый Бот')], stored })
+  install(page, [], false)
+  const filter = page.context.window.__maxSenderFilter
+  assert.equal(filter.enabled(), false)
+  assert.equal(page.store.get('__max_electron_sender_filter_on_v1'), '0')
+  assert.equal(filter.isHiddenNotification('Назойливый Бот', 'привет', ''), false)
+  assert.equal(install(page, [], true), 'updated')
+  assert.equal(page.store.get('__max_electron_sender_filter_on_v1'), '1')
+  assert.equal(filter.isHiddenNotification('Назойливый Бот', 'привет', ''), true)
+})

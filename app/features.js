@@ -358,10 +358,55 @@ function senderFilterScript (hiddenSenders, enabled = true) {
     const write = () => {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(hidden.values()))) } catch (_) {}
     }
+    // Состояние «фильтр включён» тоже в localStorage: его читает обёртка
+    // уведомлений (notif-dedupe.js) в чужом мире/до установки фильтра.
+    const ENABLED_KEY = '__max_electron_sender_filter_on_v1'
+    const writeEnabled = () => {
+      try { localStorage.setItem(ENABLED_KEY, enabled ? '1' : '0') } catch (_) {}
+    }
     const hidden = new Map(${serialized}.map((item) => [item.key, item]))
     for (const item of read()) {
       if (!item || !/^[0-9a-f]{16}$/.test(String(item.key || '')) || !item.label) continue
       if (!hidden.has(item.key)) hidden.set(item.key, { key: item.key, label: String(item.label).slice(0, 100) })
+    }
+    writeEnabled()
+    // Скрытый отправитель в системном уведомлении. MAX формирует уведомление
+    // так: title = имя чата (в личке — имя собеседника), body = «Короткое имя:
+    // текст» в группах (в личке — просто текст), icon = аватар отправителя
+    // (в личке) или чата. Ключ фильтра = hash(имя \\0 путь аватара), поэтому
+    // сверяем и ключ (если путь аватара совпал), и имя (метку скрытого
+    // отправителя): в группах иконка уведомления — аватар чата, а не
+    // отправителя, так что имя в body — единственный общий признак.
+    const SILENT_SUFFIX = /\\s*\\u{1F515}\\s*$/u
+    const notificationNames = (title, body) => {
+      const names = new Set()
+      const add = (value) => {
+        const name = normalizeName(String(value || '').replace(SILENT_SUFFIX, ''))
+        if (name) names.add(name)
+      }
+      add(title)
+      const match = /^(.{1,80}?):\\s/.exec(String(body || ''))
+      if (match) add(match[1])
+      return names
+    }
+    const isHiddenNotification = (title, body, icon) => {
+      if (!enabled || !hidden.size) return false
+      const names = notificationNames(title, body)
+      if (!names.size) return false
+      const path = avatarPath(icon)
+      let labels = null
+      for (const name of names) {
+        if (labels === null) {
+          labels = new Set()
+          for (const item of hidden.values()) {
+            const label = normalizeName(item.label)
+            if (label) labels.add(label)
+          }
+        }
+        if (labels.has(name)) return true
+        if (path && hidden.has(hash(name + '\\u0000' + path))) return true
+      }
+      return false
     }
     const blocks = () => Array.from(document.querySelectorAll('.messageWrapper:not(.messageWrapper--control):not(.messageWrapper--widget)'))
     const tidy = (value) => String(value || '').replace(/\s+/g, ' ').trim()
@@ -416,6 +461,8 @@ function senderFilterScript (hiddenSenders, enabled = true) {
       for (const item of entries || []) {
         if (item && /^[0-9a-f]{16}$/.test(item.key || '') && item.label && !hidden.has(item.key)) hidden.set(item.key, item)
       }
+      writeEnabled()
+      write()
       apply()
       render()
     }
@@ -592,7 +639,7 @@ function senderFilterScript (hiddenSenders, enabled = true) {
     })
     new MutationObserver(() => { ensureUi(); decorate(); apply() })
       .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'aria-label'] })
-    window.__maxSenderFilter = { sync, apply, hide, restore, clear, hidden: () => Array.from(hidden.values()) }
+    window.__maxSenderFilter = { sync, apply, hide, restore, clear, hidden: () => Array.from(hidden.values()), enabled: () => enabled, isHiddenNotification }
     ensureUi()
     decorate()
     apply()
