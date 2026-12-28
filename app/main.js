@@ -97,7 +97,10 @@ app.commandLine.appendSwitch('host-resolver-rules',
 // Пользовательский агент: десктопный Chrome. Важно: web.max.ru по мобильному UA
 // предлагает скачать приложение, а по UA с "Electron" может отдать урезанную
 // версию — поэтому подменяем на чистый Chrome.
-const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36'
+const UA_PLATFORM = process.platform === 'win32'
+  ? 'Windows NT 10.0; Win64; x64'
+  : 'X11; Linux x86_64'
+const USER_AGENT = `Mozilla/5.0 (${UA_PLATFORM}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36`
 
 // ---------------------------------------------------------------------------
 // Конфигурация: ~/.config/max-electron/config.json (geometry + настройки)
@@ -161,6 +164,10 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0)
 }
 app.on('second-instance', () => showWindow())
+
+// Windows: отдельный AppUserModelID нужен для тостов и группировки в панели задач.
+// Без него уведомления приходят от generic Electron и не связываются с нашим exe.
+if (process.platform === 'win32') app.setAppUserModelId('ru.kosmik2001.max-desktop')
 
 // ---------------------------------------------------------------------------
 // Иконки

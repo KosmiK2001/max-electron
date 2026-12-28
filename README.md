@@ -93,7 +93,31 @@ unzip electron-v44.9.0-linux-x64.zip -d electron-runtime
 ./electron-runtime/electron ./app
 ```
 
-Конфиг: `~/.config/max-electron/config.json` (создаётся при первом запуске).
+Конфиг: `~/.config/MAX/config.json` (создаётся при первом запуске; на Windows —
+`%APPDATA%\MAX\config.json`).
+
+## Сборка для Windows (portable)
+
+Код приложения кроссплатформенный; X11-часть (роль окна pop-out, `xprop`)
+включается только на Linux. Готовится сборка на Linux, без wine обязателен
+только для иконки exe:
+
+```sh
+./tools/build-windows.sh          # или PROXY=http://127.0.0.1:10809 ./tools/build-windows.sh
+```
+
+Скрипт берёт официальный prebuilt Electron той же версии (`44.9.0`), сверяет
+SHA256 по `SHASUMS256.txt`, кладёт `app/` в `resources/app`, переименовывает
+`electron.exe` → `MAX.exe`, вшивает иконку/версию через `rcedit` (если есть
+`wine`) и упаковывает `dist/MAX-Desktop-<версия>-win32-x64.zip`. На Windows
+архив распаковывается в любую папку и запускается `MAX.exe` — установка не
+нужна.
+
+Профиль у сборки свой: `%APPDATA%\MAX` (Electron/Chromium). Данные
+официального клиента MAX (`%LOCALAPPDATA%\ONEME`, WebView2 `EBWebView`)
+переиспользовать нельзя — другая раскладка профиля и шифрование кук через
+DPAPI/App-Bound Encryption; вход выполняется один раз (SMS/QR), дальше
+сессия живёт в `%APPDATA%\MAX`.
 
 ## Установка в Gentoo
 
