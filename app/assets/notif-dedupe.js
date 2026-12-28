@@ -48,10 +48,22 @@
       const m = /^(.{1,80}?):\s/.exec(String(body || ''))
       if (m) add(m[1])
       if (!names.size) return false
+      const labels = new Set()
       for (const item of raw) {
-        const label = norm(item && item.label)
-        if (label && names.has(label)) return true
+        const label = String((item && item.label) || '').trim()
+        const full = norm(label)
+        if (!full) continue
+        labels.add(full)
+        // «Иван Петров» в заголовке сообщения -> «Иван П.» в превью и теле
+        // уведомления (sender.shortName у MAX).
+        const parts = label.split(/\s+/).filter(Boolean)
+        if (parts.length >= 2) {
+          const rest = parts.slice(1).join(' ')
+          labels.add(norm(parts[0] + ' ' + rest[0] + '.'))
+          labels.add(norm(parts[0] + ' ' + rest[0]))
+        }
       }
+      for (const name of names) if (labels.has(name)) return true
     } catch (_) {}
     return false
   }

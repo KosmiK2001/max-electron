@@ -1,0 +1,162 @@
+'use strict'
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const vm = require('node:vm')
+const { senderFilterScript, senderFilterKey } = require('../app/features')
+
+const PREVIEW_CLASS = 'max-electron-hidden-sender-preview'
+
+class FakeClassList {
+  constructor (el) { this.el = el }
+  _list () { return String(this.el.className || '').split(/\s+/).filter(Boolean) }
+  contains (name) { return this._list().includes(name) }
+  add (name) { if (!this.contains(name)) this.el.className = [...this._list(), name].join(' ') }
+  remove (name) { this.el.className = this._list().filter((item) => item !== name).join(' ') }
+  toggle (name, force) {
+    const add = force === undefined ? !this.contains(name) : Boolean(force)
+    if (add) this.add(name); else this.remove(name)
+    return add
+  }
+}
+
+class FakeElement {
+  constructor (tag, document, className = '') {
+    this.tagName = String(tag).toUpperCase()
+    this.ownerDocument = document
+    this.children = []
+    this.parentElement = null
+    this.attributes = {}
+    this.style = {}
+    this.listeners = {}
+    this._text = ''
+    this._className = className
+    this.classList = new FakeClassList(this)
+  }
+
+  set className (value) { this._className = String(value || '') }
+  get className () { return this._className }
+  set id (value) { this._id = String(value); if (this.ownerDocument && this.ownerDocument.elements) this.ownerDocument.elements.set(this._id, this) }
+  get id () { return this._id }
+  set textContent (value) { this._text = String(value); this.children = [] }
+  get textContent () {
+    if (this.children.length) return this.children.map((child) => child.textContent).join('')
+    return this._text
+  }
+
+  setAttribute (name, value) { this.attributes[name] = String(value) }
+  getAttribute (name) { return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null }
+  appendChild (child) { child.parentElement = this; this.children.push(child); return child }
+  append (...children) { for (const child of children) this.appendChild(child) }
+  get firstElementChild () { return this.children[0] || null }
+  addEventListener (name, callback) { (this.listeners[name] ||= []).push(callback) }
+  closest () { return null }
+
+  querySelector (selector) {
+    if (selector === '.text') return this.children.find((child) => child.classList.contains('text')) || null
+    if (selector === '.title' || selector === 'h3') return this.children.find((child) => child.classList.contains('title') || child.tagName === 'H3') || null
+    return null
+  }
+
+  querySelectorAll (selector) {
+    if (String(selector).startsWith('.messageWrapper')) return []
+    return []
+  }
+}
+
+function makeCell ({ title, preview }) {
+  const document = { elements: new Map() }
+  const cell = new FakeElement('button', document, 'cell svelte-abc123')
+  const titleNode = new FakeElement('h3', document, 'title svelte-abc123')
+  titleNode.textContent = title
+  const previewNode = new FakeElement('span', document, 'text svelte-abc123')
+  previewNode.textContent = preview
+  cell.appendChild(titleNode)
+  cell.appendChild(previewNode)
+  return { cell, titleNode, previewNode }
+}
+
+function createPage ({ cells = [], hidden = [], enabled = true } = {}) {
+  const document = {
+    elements: new Map(),
+    listeners: {},
+    createElement (tag) { return new FakeElement(tag, document) },
+    getElementById (id) { return document.elements.get(id) || null },
+    querySelectorAll (selector) {
+      if (String(selector).includes('scrollListScrollable')) return cells.map((item) => item.cell)
+      return []
+    },
+    addEventListener (name, callback) { (document.listeners[name] ||= []).push(callback) }
+  }
+  document.head = new FakeElement('head', document)
+  document.body = new FakeElement('body', document)
+  const store = new Map()
+  const key = senderFilterKey('Иван Петров', 'https://i.oneme.ru/avatars/u-1')
+  if (hidden.length) store.set('__max_electron_hidden_senders_v1', JSON.stringify(hidden))
+  const localStorage = {
+    getItem (k) { return store.has(k) ? store.get(k) : null },
+    setItem (k, v) { store.set(k, String(v)) }
+  }
+  const context = {
+    location: { origin: 'https://web.max.ru', href: 'https://web.max.ru/' },
+    document,
+    localStorage,
+    window: {},
+    URL,
+    TextEncoder,
+    MutationObserver: class { constructor (cb) { this.cb = cb } observe () {} }
+  }
+  vm.runInNewContext(senderFilterScript([], enabled), context)
+  return { context, document, store, filter: context.window.__maxSenderFilter, key }
+}
+
+const HIDDEN_IVAN = [{ key: senderFilterKey('Иван Петров', 'https://i.oneme.ru/avatars/u-1'), label: 'Иван Петров' }]
+
+test('список чатов: превью группы «Иван П.: текст» скрывается для скрытого Ивана Петрова', () => {
+  const hidden = makeCell({ title: 'Рабочий чат', preview: 'Иван П.: привет всем' })
+  const page = createPage({ cells: [hidden], hidden: HIDDEN_IVAN })
+  page.filter.apply()
+  assert.equal(hidden.previewNode.classList.contains(PREVIEW_CLASS), true)
+})
+
+test('список чатов: личка/канал с названием скрытого отправителя — превью скрыто', () => {
+  const dm = makeCell({ title: 'Иван Петров', preview: 'ну как там' })
+  const channel = makeCell({ title: 'Иван Петров', preview: 'новость' })
+  const page = createPage({ cells: [dm, channel], hidden: HIDDEN_IVAN })
+  page.filter.apply()
+  assert.equal(dm.previewNode.classList.contains(PREVIEW_CLASS), true)
+  assert.equal(channel.previewNode.classList.contains(PREVIEW_CLASS), true)
+})
+
+test('список чатов: чужой отправитель не скрывается, полное имя в превью — скрывается', () => {
+  const other = makeCell({ title: 'Рабочий чат', preview: 'Пётр: привет всем' })
+  const fullName = makeCell({ title: 'Друзья', preview: 'Иван Петров: привет' })
+  const page = createPage({ cells: [other, fullName], hidden: HIDDEN_IVAN })
+  page.filter.apply()
+  assert.equal(other.previewNode.classList.contains(PREVIEW_CLASS), false)
+  assert.equal(fullName.previewNode.classList.contains(PREVIEW_CLASS), true)
+})
+
+test('список чатов: выключенный фильтр возвращает превью', () => {
+  const hidden = makeCell({ title: 'Рабочий чат', preview: 'Иван П.: привет' })
+  const page = createPage({ cells: [hidden], hidden: HIDDEN_IVAN, enabled: false })
+  page.filter.apply()
+  assert.equal(hidden.previewNode.classList.contains(PREVIEW_CLASS), false)
+  page.filter.sync(true, [])
+  assert.equal(hidden.previewNode.classList.contains(PREVIEW_CLASS), true)
+})
+
+test('список чатов: снятие отправителя из списка возвращает превью', () => {
+  const hidden = makeCell({ title: 'Рабочий чат', preview: 'Иван П.: привет' })
+  const page = createPage({ cells: [hidden], hidden: HIDDEN_IVAN })
+  page.filter.apply()
+  assert.equal(hidden.previewNode.classList.contains(PREVIEW_CLASS), true)
+  page.filter.restore(HIDDEN_IVAN[0].key)
+  assert.equal(hidden.previewNode.classList.contains(PREVIEW_CLASS), false)
+})
+
+test('уведомления: короткая форма имени в body совпадает с полной меткой', () => {
+  const page = createPage({ hidden: HIDDEN_IVAN })
+  assert.equal(page.filter.isHiddenNotification('Рабочий чат', 'Иван П.: привет', ''), true)
+  assert.equal(page.filter.isHiddenNotification('Рабочий чат', 'Пётр И.: привет', ''), false)
+})

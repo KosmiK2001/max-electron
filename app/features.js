@@ -396,20 +396,37 @@ function senderFilterScript (hiddenSenders, enabled = true) {
       const path = avatarPath(icon)
       let labels = null
       for (const name of names) {
-        if (labels === null) {
-          labels = new Set()
-          for (const item of hidden.values()) {
-            const label = normalizeName(item.label)
-            if (label) labels.add(label)
-          }
-        }
+        if (labels === null) labels = senderNameVariants()
         if (labels.has(name)) return true
         if (path && hidden.has(hash(name + '\\u0000' + path))) return true
       }
       return false
     }
     const blocks = () => Array.from(document.querySelectorAll('.messageWrapper:not(.messageWrapper--control):not(.messageWrapper--widget)'))
-    const tidy = (value) => String(value || '').replace(/\s+/g, ' ').trim()
+    const tidy = (value) => String(value || '').replace(/\\s+/g, ' ').trim()
+    // MAX показывает отправителя то полным именем (заголовок сообщения,
+    // заголовок лички), то коротким «Имя Ф.» (список чатов, body уведомления).
+    // Метка в списке скрытых — из заголовка сообщения (полное имя), поэтому
+    // для сравнения держим обе формы.
+    const labelNameVariants = (label) => {
+      const out = new Set()
+      const full = normalizeName(label)
+      if (full) out.add(full)
+      const parts = tidy(label).split(' ')
+      if (parts.length >= 2) {
+        const rest = parts.slice(1).join(' ')
+        out.add(normalizeName(parts[0] + ' ' + rest[0] + '.'))
+        out.add(normalizeName(parts[0] + ' ' + rest[0]))
+      }
+      return out
+    }
+    const senderNameVariants = () => {
+      const out = new Set()
+      for (const item of hidden.values()) {
+        for (const variant of labelNameVariants(item.label)) out.add(variant)
+      }
+      return out
+    }
     // Разметка MAX минифицирована, классы заголовка меняются между сборками,
     // поэтому имя ищем по нескольким кандидатам, а не по одному селектору.
     const NAME_SELECTORS = [
@@ -455,6 +472,40 @@ function senderFilterScript (hiddenSenders, enabled = true) {
         block.classList.toggle(HIDDEN, !!(enabled && key && hidden.has(key)))
         if (name) inherited = key
       }
+      applyChatList()
+    }
+    // --- Список чатов слева ---
+    // Ячейка чата: .cell внутри списка .scrollListScrollable. Заголовок —
+    // .title (h3), последняя переписка — .text: в группах это «Иван П.: текст»
+    // (автор коротким именем и двоеточие), в личке/канале просто текст.
+    // Прячем .text (visibility, чтобы не прыгала вёрстка), если последнее
+    // сообщение от скрытого отправителя (по имени в префиксе) или сам чат
+    // назван его именем (личка, канал).
+    const CHAT_CELL_SELECTOR = '[class*="scrollListScrollable"] .cell'
+    const HIDDEN_PREVIEW = 'max-electron-hidden-sender-preview'
+    const applyChatList = () => {
+      let cells = []
+      try { cells = Array.from(document.querySelectorAll(CHAT_CELL_SELECTOR)) } catch (_) { cells = [] }
+      if (!cells.length) return
+      const names = enabled && hidden.size ? senderNameVariants() : null
+      for (const cell of cells) {
+        const previewNode = cell.querySelector('.text')
+        let hide = false
+        if (names) {
+          const titleNode = cell.querySelector('.title') || cell.querySelector('h3')
+          const title = normalizeName(titleNode ? titleNode.textContent : '')
+          const preview = previewNode ? tidy(previewNode.textContent).replace(SILENT_SUFFIX, '') : ''
+          if (title && names.has(title)) hide = true
+          else {
+            const colon = preview.indexOf(':')
+            if (colon > 0 && colon <= 80) {
+              const prefix = normalizeName(preview.slice(0, colon))
+              if (prefix && names.has(prefix)) hide = true
+            }
+          }
+        }
+        if (previewNode && previewNode.classList) previewNode.classList.toggle(HIDDEN_PREVIEW, hide)
+      }
     }
     const sync = (value, entries) => {
       enabled = value === true
@@ -495,6 +546,7 @@ function senderFilterScript (hiddenSenders, enabled = true) {
       style.textContent = [
         '.messageWrapper{position:relative}',
         '.' + HIDDEN + '{display:none !important}',
+        '.' + HIDDEN_PREVIEW + '{visibility:hidden !important}',
         '[' + BUTTON + ']{position:absolute;top:2px;right:4px;z-index:5;opacity:0;pointer-events:none;',
         'padding:0 5px;border:0;border-radius:4px;background:rgba(127,127,127,.35);color:inherit;',
         'font:inherit;line-height:16px;cursor:pointer;transition:opacity .12s}',
@@ -639,11 +691,14 @@ function senderFilterScript (hiddenSenders, enabled = true) {
     })
     new MutationObserver(() => { ensureUi(); decorate(); apply() })
       .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'aria-label'] })
-    window.__maxSenderFilter = { sync, apply, hide, restore, clear, hidden: () => Array.from(hidden.values()), enabled: () => enabled, isHiddenNotification }
+    window.__maxSenderFilter = { sync, apply, applyChatList, hide, restore, clear, hidden: () => Array.from(hidden.values()), enabled: () => enabled, isHiddenNotification }
     ensureUi()
     decorate()
     apply()
     render()
+    // Список чатов виртуализирован и перерисовывается Svelte'ом; подстраховка
+    // на случай обновления только классами (MutationObserver смотрит не всё).
+    if (typeof setInterval === 'function') setInterval(applyChatList, 1500)
     return 'installed'
   })()`
 }
