@@ -221,7 +221,9 @@ test('список чатов: вместо скрытого превью — п
     hidden: [{ key: senderFilterKey('Информер', ''), label: 'Информер' }],
     messages: [
       { author: 'Наталья (МС)', text: 'Фото ПОСЛЕ уборки' },
-      { author: 'Сообщение_в_группы_МКД', text: 'Тестовое сообщение для проверки рассылки' },
+      // в реальном DOM пузырь начинается с имени автора (span.author) — текст
+      // приходит склеенным: «ИмяТекст» или «Имя Текст»
+      { author: 'Сообщение_в_группы_МКД', text: 'Сообщение_в_группы_МКДТестовое сообщение для проверки рассылки' },
       { author: 'Информер', text: 'Отключение электроэнергии', hidden: true }
     ]
   })
@@ -230,6 +232,21 @@ test('список чатов: вместо скрытого превью — п
   const fallback = selected.previewNode.querySelector('.max-electron-sender-preview-fallback')
   assert.ok(fallback, 'должна появиться подмена превью')
   assert.equal(fallback.textContent, 'Сообщение_в_группы_МКД: Тестовое сообщение для проверки рассылки')
+})
+
+test('список чатов: имя автора в тексте пузыря не дублируется в подмене', () => {
+  const selected = makeCell({ title: 'Чат', preview: 'Информер: реклама', selected: true })
+  const page = createPage({
+    cells: [selected],
+    hidden: [{ key: senderFilterKey('Информер', ''), label: 'Информер' }],
+    messages: [
+      { author: 'Иван Петров', text: 'Иван Петров: привет' },
+      { author: 'Информер', text: 'реклама', hidden: true }
+    ]
+  })
+  page.filter.apply()
+  const fallback = selected.previewNode.querySelector('.max-electron-sender-preview-fallback')
+  assert.equal(fallback.textContent, 'Иван Петров: привет')
 })
 
 test('список чатов: своё сообщение в подмене — с «Вы: », а без видимых — пусто', () => {

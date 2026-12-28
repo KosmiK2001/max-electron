@@ -505,6 +505,38 @@ function senderFilterScript (hiddenSenders, enabled = true) {
     const previewCache = new Map()
     // Последнее видимое (не скрытое фильтром) сообщение открытого чата:
     // им заменяем пустое превью в списке, когда последнее сообщение скрыто.
+    // В групповом пузыре имя автора рисуется внутри .message (span.author),
+    // поэтому .textContent начинается с имени. Снимаем элемент автора (по
+    // клону) и, на всякий случай, отрезаем префикс-имя из строки.
+    const stripAuthorPrefix = (text, author) => {
+      const normAuthor = normalizeName(author).replace(/\\s+/g, '')
+      if (!normAuthor) return text
+      let acc = ''
+      let i = 0
+      for (; i < text.length && acc.length < normAuthor.length; i++) {
+        const ch = text[i]
+        if (/\\s/.test(ch)) continue
+        acc += ch.toLocaleLowerCase()
+      }
+      if (acc !== normAuthor) return text
+      return text.slice(i).replace(/^[\\s:.,;•·—-]+/u, '')
+    }
+    const messageTextOf = (block) => {
+      const content = block.querySelector('.message') || block
+      let raw = content
+      try {
+        if (typeof content.cloneNode === 'function') {
+          const copy = content.cloneNode(true)
+          let authorNodes = []
+          try { authorNodes = Array.from(copy.querySelectorAll('[class*="author" i]')) } catch (_) {}
+          for (const node of authorNodes) {
+            if (node.parentNode && typeof node.parentNode.removeChild === 'function') node.parentNode.removeChild(node)
+          }
+          raw = copy
+        }
+      } catch (_) { raw = content }
+      return tidy(raw.textContent)
+    }
     const visibleChatSnippet = () => {
       let scroller = null
       try {
@@ -517,12 +549,15 @@ function senderFilterScript (hiddenSenders, enabled = true) {
       for (let i = list.length - 1; i >= 0; i--) {
         const block = list[i]
         if (block.classList.contains(HIDDEN)) continue
-        const content = block.querySelector('.message') || block
-        let text = tidy(content.textContent)
+        const own = block.classList.contains('messageWrapper--isOut')
+        const author = own ? '' : authorName(block)
+        let text = messageTextOf(block)
+        if (!text) continue
+        if (author) text = stripAuthorPrefix(text, author)
         if (!text) continue
         if (text.length > 300) text = text.slice(0, 300)
-        const author = block.classList.contains('messageWrapper--isOut') ? 'Вы' : authorName(block)
-        return author ? author + ': ' + text : text
+        const label = own ? 'Вы' : author
+        return label ? label + ': ' + text : text
       }
       return ''
     }
