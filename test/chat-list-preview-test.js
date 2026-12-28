@@ -53,9 +53,21 @@ class FakeElement {
   closest () { return null }
 
   querySelector (selector) {
-    if (selector === '.text') return this.children.find((child) => child.classList.contains('text')) || null
-    if (selector === '.title' || selector === 'h3') return this.children.find((child) => child.classList.contains('title') || child.tagName === 'H3') || null
-    return null
+    const tokens = String(selector).split(',').map((item) => item.trim())
+    const match = (el) => tokens.some((token) => {
+      if (token === 'h3') return el.tagName === 'H3'
+      if (token.startsWith('.')) return el.classList.contains(token.slice(1))
+      return false
+    })
+    const walk = (node) => {
+      for (const child of node.children) {
+        if (match(child)) return child
+        const found = walk(child)
+        if (found) return found
+      }
+      return null
+    }
+    return walk(this)
   }
 
   querySelectorAll (selector) {
@@ -68,12 +80,17 @@ function makeCell ({ title, preview }) {
   const document = { elements: new Map() }
   const cell = new FakeElement('button', document, 'cell svelte-abc123')
   const titleNode = new FakeElement('h3', document, 'title svelte-abc123')
-  titleNode.textContent = title
+  // как в реальном DOM: внутри h3.title есть span.name > span.text (имя чата)
+  const nameNode = new FakeElement('span', document, 'name svelte-abc123')
+  const titleText = new FakeElement('span', document, 'text svelte-abc123')
+  titleText.textContent = title
+  nameNode.appendChild(titleText)
+  titleNode.appendChild(nameNode)
   const previewNode = new FakeElement('span', document, 'text svelte-abc123')
   previewNode.textContent = preview
   cell.appendChild(titleNode)
   cell.appendChild(previewNode)
-  return { cell, titleNode, previewNode }
+  return { cell, titleNode, titleText, previewNode }
 }
 
 function createPage ({ cells = [], hidden = [], enabled = true } = {}) {
@@ -159,4 +176,12 @@ test('уведомления: короткая форма имени в body с�
   const page = createPage({ hidden: HIDDEN_IVAN })
   assert.equal(page.filter.isHiddenNotification('Рабочий чат', 'Иван П.: привет', ''), true)
   assert.equal(page.filter.isHiddenNotification('Рабочий чат', 'Пётр И.: привет', ''), false)
+})
+
+test('список чатов: промах по .text в заголовке не ломает поиск превью', () => {
+  const hidden = makeCell({ title: 'Рабочий чат', preview: 'Иван П.: привет всем' })
+  const page = createPage({ cells: [hidden], hidden: HIDDEN_IVAN })
+  page.filter.apply()
+  assert.equal(hidden.previewNode.classList.contains(PREVIEW_CLASS), true)
+  assert.equal(hidden.titleText.classList.contains(PREVIEW_CLASS), false)
 })

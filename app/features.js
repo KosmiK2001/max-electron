@@ -486,13 +486,28 @@ function senderFilterScript (hiddenSenders, enabled = true) {
     // причине контейнер другой, превью всё равно найдётся.
     const CHAT_CELL_SELECTOR = '.cell'
     const HIDDEN_PREVIEW = 'max-electron-hidden-sender-preview'
+    // В ячейке два .text: внутри h3.title (span.name > span.text — имя чата) и
+    // собственно превью (span.text — прямой ребёнок кнопки .cell). Берём
+    // именно прямой дочерний .text, а если разметка изменится — первый .text
+    // вне заголовка.
+    const chatPreviewNode = (cell) => {
+      const children = Array.prototype.slice.call(cell.children || [])
+      const direct = children.find((child) => child.classList && child.classList.contains('text'))
+      if (direct) return direct
+      const candidates = Array.prototype.slice.call(cell.querySelectorAll('.text'))
+      for (const node of candidates) {
+        if (typeof node.closest === 'function' && node.closest('.title, h3')) continue
+        return node
+      }
+      return candidates[0] || null
+    }
     const applyChatList = () => {
       let cells = []
       try { cells = Array.from(document.querySelectorAll(CHAT_CELL_SELECTOR)) } catch (_) { cells = [] }
       if (!cells.length) return
       const names = enabled && hidden.size ? senderNameVariants() : null
       for (const cell of cells) {
-        const previewNode = cell.querySelector('.text') || cell.querySelector('[class*="text" i]')
+        const previewNode = chatPreviewNode(cell)
         let hide = false
         if (names) {
           const titleNode = cell.querySelector('.title') || cell.querySelector('h3')
@@ -749,7 +764,8 @@ function domProbeScript () {
         const cell = document.querySelector('.cell')
         if (cell) {
           out.cell = describe(cell, 0)
-          const textNode = cell.querySelector('.text') || cell.querySelector('[class*="text" i]')
+          const direct = Array.prototype.slice.call(cell.children || []).find((child) => child.classList && child.classList.contains('text'))
+          const textNode = direct || cell.querySelector('.text')
           out.text = textNode ? { cls: String(textNode.className || '').slice(0, 120), text: tidy(textNode.textContent).slice(0, 120) } : null
         }
       } catch (e) { out.error = String((e && e.message) || e) }
