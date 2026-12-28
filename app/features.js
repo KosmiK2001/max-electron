@@ -453,7 +453,7 @@ function senderFilterScript (hiddenSenders, enabled = true) {
         'font:inherit;line-height:16px;cursor:pointer;transition:opacity .12s}',
         '.messageWrapper:hover [' + BUTTON + ']{opacity:1;pointer-events:auto}',
         '#max-shell-actions .max-electron-senders-toggle{all:unset !important;display:inline-flex !important;',
-        'align-items:center !important;gap:4px !important;padding:0 8px !important;height:22px !important;',
+        'align-self:center !important;align-items:center !important;gap:4px !important;padding:0 8px !important;height:22px !important;',
         'margin:0 8px 0 8px !important;border:1px solid rgba(127,127,127,.45) !important;border-radius:11px !important;',
         'background:transparent !important;color:inherit !important;font:inherit !important;font-size:12px !important;',
         'cursor:pointer !important;pointer-events:auto !important}',
