@@ -481,7 +481,10 @@ function senderFilterScript (hiddenSenders, enabled = true) {
     // Прячем .text (visibility, чтобы не прыгала вёрстка), если последнее
     // сообщение от скрытого отправителя (по имени в префиксе) или сам чат
     // назван его именем (личка, канал).
-    const CHAT_CELL_SELECTOR = '[class*="scrollListScrollable"] .cell'
+    // Ячейки списка чатов — .cell (в списке .scrollListScrollable, а также в
+    // результатах поиска). Берём все .cell в документе: если по какой-то
+    // причине контейнер другой, превью всё равно найдётся.
+    const CHAT_CELL_SELECTOR = '.cell'
     const HIDDEN_PREVIEW = 'max-electron-hidden-sender-preview'
     const applyChatList = () => {
       let cells = []
@@ -489,7 +492,7 @@ function senderFilterScript (hiddenSenders, enabled = true) {
       if (!cells.length) return
       const names = enabled && hidden.size ? senderNameVariants() : null
       for (const cell of cells) {
-        const previewNode = cell.querySelector('.text')
+        const previewNode = cell.querySelector('.text') || cell.querySelector('[class*="text" i]')
         let hide = false
         if (names) {
           const titleNode = cell.querySelector('.title') || cell.querySelector('h3')
@@ -731,12 +734,34 @@ function domProbeScript () {
       return entry
     }
     const blocks = Array.from(document.querySelectorAll('.messageWrapper')).slice(-4)
+    const sidebar = (() => {
+      const out = {}
+      try {
+        const lists = Array.from(document.querySelectorAll('[class*="scrollListScrollable"]'))
+        out.lists = lists.map((node) => String(node.className || '').slice(0, 160))
+        out.cellsInList = document.querySelectorAll('[class*="scrollListScrollable"] .cell').length
+        out.cellsAll = document.querySelectorAll('.cell').length
+        out.dataIndex = document.querySelectorAll('[data-index]').length
+        out.previewHidden = document.querySelectorAll('.max-electron-hidden-sender-preview').length
+        const filter = window.__maxSenderFilter
+        out.filterEnabled = !!(filter && typeof filter.enabled === 'function' && filter.enabled())
+        out.hiddenLabels = filter && typeof filter.hidden === 'function' ? filter.hidden().map((item) => item.label).slice(0, 10) : null
+        const cell = document.querySelector('.cell')
+        if (cell) {
+          out.cell = describe(cell, 0)
+          const textNode = cell.querySelector('.text') || cell.querySelector('[class*="text" i]')
+          out.text = textNode ? { cls: String(textNode.className || '').slice(0, 120), text: tidy(textNode.textContent).slice(0, 120) } : null
+        }
+      } catch (e) { out.error = String((e && e.message) || e) }
+      return out
+    })()
     return JSON.stringify({
       origin: location.origin,
       titlebar: !!document.getElementById('max-shell-actions'),
       filterInstalled: !!window.__maxSenderFilter,
       hideButtons: document.querySelectorAll('[max-electron-hide-sender]').length,
-      blocks: blocks.map((block) => describe(block, 0))
+      blocks: blocks.map((block) => describe(block, 0)),
+      sidebar
     })
   })()`
 }

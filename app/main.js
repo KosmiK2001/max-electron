@@ -497,7 +497,7 @@ function injectTitlebar (win) {
 
   // Разовый снимок разметки чата для подбора селекторов фильтра. Пишется в
   // ~/.cache/max-electron/dom-probe.json (структура, а не текст сообщений).
-  setTimeout(() => {
+  const runDomProbe = () => {
     if (win.isDestroyed() || !isTrusted(wc.getURL())) return
     wc.executeJavaScript(domProbeScript(), false).then((json) => {
       if (!json) return
@@ -505,7 +505,9 @@ function injectTitlebar (win) {
       fs.mkdirSync(dir, { recursive: true })
       fs.writeFileSync(join(dir, 'dom-probe.json'), String(json))
     }).catch(() => {})
-  }, 5000)
+  }
+  setTimeout(runDomProbe, 5000)
+  setTimeout(runDomProbe, 20000)
 
   // --- Счётчик непрочитанных СООБЩЕНИЙ: инжект watcher'а в страницу ---
   injectUnreadWatcher(win)

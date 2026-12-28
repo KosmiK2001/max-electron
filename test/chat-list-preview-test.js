@@ -83,7 +83,7 @@ function createPage ({ cells = [], hidden = [], enabled = true } = {}) {
     createElement (tag) { return new FakeElement(tag, document) },
     getElementById (id) { return document.elements.get(id) || null },
     querySelectorAll (selector) {
-      if (String(selector).includes('scrollListScrollable')) return cells.map((item) => item.cell)
+      if (String(selector).includes('scrollListScrollable') || selector === '.cell') return cells.map((item) => item.cell)
       return []
     },
     addEventListener (name, callback) { (document.listeners[name] ||= []).push(callback) }
