@@ -91,6 +91,12 @@ class FakeElement {
       while (node && !node.classList.contains('messageWrapper')) node = node.parentElement
       return node || null
     }
+    if (String(selector).startsWith('#')) {
+      const id = String(selector).slice(1)
+      let node = this
+      while (node && node.id !== id) node = node.parentElement
+      return node || null
+    }
     return null
   }
 }
@@ -123,7 +129,10 @@ function createPage ({ blocks = [], stored = [] } = {}) {
     createElement (tag) { return new FakeElement(tag, document) },
     getElementById (id) { return document.elements.get(id) || null },
     querySelectorAll (selector) { return String(selector).startsWith('.messageWrapper') ? blocks : [] },
-    addEventListener (name, callback) { document.listeners[name] = callback }
+    addEventListener (name, callback) {
+      if (!document.listeners[name]) document.listeners[name] = []
+      document.listeners[name].push(callback)
+    }
   }
   document.head = new FakeElement('head', document)
   document.body = new FakeElement('body', document)
@@ -144,9 +153,16 @@ function createPage ({ blocks = [], stored = [] } = {}) {
     Array,
     JSON,
     String,
-    MutationObserver: class { observe () {} }
+    MutationObserver: class {
+      constructor (callback) { this.callback = callback; page.observer = this }
+      observe () {}
+    }
   }
-  return { context, document, store }
+  const dispatch = (name, event) => {
+    for (const callback of document.listeners[name] || []) callback(event)
+  }
+  const page = { context, document, store, observer: null, dispatch }
+  return page
 }
 
 function install (page, hidden = [], enabled = true) {
@@ -164,7 +180,7 @@ test('hiding a sender from its message works locally and survives a reload', () 
   assert.equal(install(page), 'installed')
   const button = block.querySelector(HIDE_ATTR)
   assert.ok(button, 'message author should get a hide control')
-  page.document.listeners.click({ target: button, preventDefault () {}, stopPropagation () {} })
+  page.dispatch('click', { target: button, preventDefault () {}, stopPropagation () {} })
   assert.equal(block.classList.contains('max-electron-hidden-sender'), true)
   const saved = JSON.parse(page.store.get('__max_electron_hidden_senders_v1'))
   assert.equal(saved.length, 1)
@@ -203,6 +219,54 @@ test('restoring a sender from the panel brings its messages back', () => {
   assert.equal(restoreButton.getAttribute('data-sender-key'), key)
   panel.listeners.click({ target: restoreButton, preventDefault () {} })
   assert.deepEqual(JSON.parse(page.store.get('__max_electron_hidden_senders_v1')), [])
+})
+
+test('a click outside the panel closes the hidden-senders list', () => {
+  const key = senderFilterKey('Назойливый Бот', 'https://i.oneme.ru/avatars/bot-1')
+  const stored = [['__max_electron_hidden_senders_v1', JSON.stringify([{ key, label: 'Назойливый Бот' }])]]
+  const page = createPage({ blocks: [messageBlock('Назойливый Бот')], stored })
+  const actions = new FakeElement('div', page.document)
+  actions.id = 'max-shell-actions'
+  page.document.body.appendChild(actions)
+  install(page)
+  const toggle = page.document.getElementById('max-electron-senders-toggle')
+  const panel = page.document.getElementById('max-electron-senders-panel')
+  assert.equal(panel.hidden, true)
+
+  toggle.listeners.click({ preventDefault () {}, stopPropagation () {} })
+  assert.equal(panel.hidden, false)
+
+  // клик по кнопке «Фильтр» панель не закрывает (обработчик сам её переключает)
+  page.dispatch('click', { target: toggle })
+  assert.equal(panel.hidden, false)
+
+  // клик по самой панели (например, по строке) её не закрывает
+  page.dispatch('click', { target: panel.children[0] })
+  assert.equal(panel.hidden, false)
+
+  // клик мимо — по странице — закрывает
+  const pageNode = new FakeElement('div', page.document)
+  page.document.body.appendChild(pageNode)
+  page.dispatch('click', { target: pageNode })
+  assert.equal(panel.hidden, true)
+})
+
+test('the filter control waits for the titlebar instead of landing in the page body', () => {
+  const page = createPage({ blocks: [messageBlock('Бот')] })
+  install(page)
+  assert.equal(page.document.getElementById('max-electron-senders-toggle'), null)
+  assert.equal(page.document.body.children.some(child => child.id === 'max-electron-senders-toggle'), false)
+
+  const actions = new FakeElement('div', page.document)
+  actions.id = 'max-shell-actions'
+  const close = new FakeElement('button', page.document)
+  close.id = 'max-shell-close'
+  actions.appendChild(close)
+  page.document.body.appendChild(actions)
+  page.observer.callback()
+  assert.equal(actions.children[0].id, 'max-electron-senders-toggle')
+  assert.equal(actions.children[1].id, 'max-shell-close')
+  assert.equal(page.document.body.children.includes(actions.children[0]), false)
 })
 
 test('the filter control is inserted at the START of the titlebar action group', () => {

@@ -452,9 +452,11 @@ function senderFilterScript (hiddenSenders, enabled = true) {
         'padding:0 5px;border:0;border-radius:4px;background:rgba(127,127,127,.35);color:inherit;',
         'font:inherit;line-height:16px;cursor:pointer;transition:opacity .12s}',
         '.messageWrapper:hover [' + BUTTON + ']{opacity:1;pointer-events:auto}',
-        '.max-electron-senders-toggle{display:inline-flex;align-items:center;gap:4px;padding:0 8px;',
-        'height:22px;margin:0 8px 0 0;border:1px solid rgba(127,127,127,.4);border-radius:11px;background:transparent;',
-        'color:inherit;font:inherit;font-size:12px;cursor:pointer;pointer-events:auto}',
+        '#max-shell-actions .max-electron-senders-toggle{all:unset !important;display:inline-flex !important;',
+        'align-items:center !important;gap:4px !important;padding:0 8px !important;height:22px !important;',
+        'margin:0 8px 0 8px !important;border:1px solid rgba(127,127,127,.45) !important;border-radius:11px !important;',
+        'background:transparent !important;color:inherit !important;font:inherit !important;font-size:12px !important;',
+        'cursor:pointer !important;pointer-events:auto !important}',
         '.max-electron-senders-panel{position:fixed;top:52px;right:16px;z-index:2147483646;max-width:320px;',
         'max-height:60vh;overflow:auto;padding:10px 12px;border-radius:10px;border:1px solid rgba(127,127,127,.35);',
         'background:rgba(28,28,30,.92);color:#f2f2f2;font:13px/1.45 system-ui,sans-serif;',
@@ -519,33 +521,34 @@ function senderFilterScript (hiddenSenders, enabled = true) {
         })
         document.body.appendChild(box)
       }
-      if (document.getElementById('max-electron-senders-toggle')) return
+      // Кнопка живёт ТОЛЬКО в группе кнопок нашего титлбара. Если титлбар
+      // ещё не отрисован (инжект фильтра на dom-ready опережает TB_JS), не
+      // создаём её вовсе: в body она попадала в поток страницы (на экране
+      // входа выглядела вертикальной полосой у края) и её уносило в
+      // #max-shell-content, а в титлбар она уже не возвращалась. Повторный
+      // вызов ensureUi придёт из MutationObserver, когда титлбар появится.
       const anchor = document.getElementById('max-shell-actions')
-      const toggle = document.createElement('button')
-      toggle.type = 'button'
-      toggle.id = 'max-electron-senders-toggle'
-      toggle.className = 'max-electron-senders-toggle'
-      toggle.title = 'Скрытые отправители'
-      toggle.textContent = 'Фильтр'
-      toggle.addEventListener('click', (event) => {
-        event.preventDefault()
-        event.stopPropagation()
-        const box = panel()
-        if (!box) return
-        box.hidden = !box.hidden
-        if (!box.hidden) render()
-      })
-      // Ставим «Фильтр» В НАЧАЛО группы кнопок титлбара (перед прокруткой,
-      // свернуть/развернуть/закрыть), а не в хвост после крестика.
-      if (anchor && anchor.insertBefore) anchor.insertBefore(toggle, anchor.firstElementChild || null)
-      else if (anchor) anchor.appendChild(toggle)
-      else {
-        toggle.style.position = 'fixed'
-        toggle.style.top = '6px'
-        toggle.style.right = '16px'
-        toggle.style.zIndex = '2147483646'
-        toggle.style.background = 'rgba(127,127,127,.22)'
-        document.body.appendChild(toggle)
+      if (!anchor) return
+      let toggle = document.getElementById('max-electron-senders-toggle')
+      if (!toggle) {
+        toggle = document.createElement('button')
+        toggle.type = 'button'
+        toggle.id = 'max-electron-senders-toggle'
+        toggle.className = 'max-electron-senders-toggle'
+        toggle.title = 'Скрытые отправители'
+        toggle.textContent = 'Фильтр'
+        toggle.addEventListener('click', (event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          const box = panel()
+          if (!box) return
+          box.hidden = !box.hidden
+          if (!box.hidden) render()
+        })
+      }
+      // Всегда первая кнопка группы: перед прокруткой и кнопками окна.
+      if (toggle.parentElement !== anchor || anchor.firstElementChild !== toggle) {
+        anchor.insertBefore(toggle, anchor.firstElementChild || null)
       }
     }
     const decorate = () => {
@@ -575,6 +578,18 @@ function senderFilterScript (hiddenSenders, enabled = true) {
       event.stopPropagation()
       hide(block)
     }, true)
+    // Клик мимо панели (по странице, по чату, по титлбару) закрывает список.
+    // Клик по самой кнопке «Фильтр» сюда не доходит: её обработчик зовёт
+    // stopPropagation и сам переключает панель.
+    document.addEventListener('click', (event) => {
+      const box = panel()
+      if (!box || box.hidden) return
+      const target = event.target
+      if (!target || typeof target.closest !== 'function') return
+      if (target.closest('#max-electron-senders-panel')) return
+      if (target.closest('#max-electron-senders-toggle')) return
+      box.hidden = true
+    })
     new MutationObserver(() => { ensureUi(); decorate(); apply() })
       .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'aria-label'] })
     window.__maxSenderFilter = { sync, apply, hide, restore, clear, hidden: () => Array.from(hidden.values()) }
