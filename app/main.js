@@ -382,6 +382,12 @@ const TB_CSS = `
 #max-shell-content {
   position: fixed !important; top: ${TB_HEIGHT}px !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
   overflow: hidden !important;
+  /* Делаем обёртку containing block для position:fixed потомков (transform).
+     Иначе полноэкранный слой звонка (position:fixed; inset:0) растягивается
+     на всё окно, уезжает под титлбар, и кнопки «Добавить в звонок»/стрелка
+     сверху обрезаются нашей полосой. С transform они отсчитываются от
+     обёртки, т.е. начинаются ровно под титлбаром. */
+  transform: translateZ(0);
 }
 #max-shell-content > * { height: 100% !important; }
 /* ФИКС «утопающего» поля ввода. Страница держит height:100vh на layout-цепочке
