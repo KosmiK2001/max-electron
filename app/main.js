@@ -408,6 +408,11 @@ const TB_CSS = `
    бы все position:fixed меню/попапы, координаты которых считаются от
    вьюпорта.) */
 #max-shell-content .calls { top: ${TB_HEIGHT}px !important; height: auto !important; max-height: none !important; }
+/* В полноэкранном звонке .container (95vh/100vh) центрируется внутри .calls,
+   который стал ниже на высоту титлбара. Если его высота в vh/100vh больше
+   доступной области, низ (панель с микрофоном/камерой/трубкой) обрезается.
+   Клампим по высоте слоя звонка. */
+#max-shell-content .calls .container { max-height: 100% !important; }
 #max-shell-content .app > .main { height: calc(100% - 4px) !important; max-height: calc(100% - 4px) !important; }
 /* В светлой теме --background-secondary (#f5f7fa) почти совпадает с белым
    фоном меню — hover есть, но практически невидим. Используем заметный,
