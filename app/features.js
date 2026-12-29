@@ -870,4 +870,28 @@ function domProbeScript () {
   })()`
 }
 
-module.exports = { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, readX11EnvironmentFromSession, x11DisplayEnvironment, readX11EnvironmentFromProcess, handlePopoutFullscreenKey, chatPopoutScript, stableSenderHash, normalizeSenderName, senderAvatarPath, senderFilterKey, normalizeHiddenSenders, senderFilterScript, domProbeScript }
+// ---------------------------------------------------------------------------
+// Лимит HTTP-кэша Chromium (--disk-cache-size, в байтах). 0 = без лимита.
+// 10 ГБ по умолчанию: профиль MAX (~/.config/MAX/Cache) иначе растёт бесконечно.
+// ---------------------------------------------------------------------------
+const CACHE_LIMIT_DEFAULT_MB = 10240
+const CACHE_LIMIT_CHOICES = [
+  { mb: 10240, label: '10 ГБ (по умолчанию)' },
+  { mb: 5120, label: '5 ГБ' },
+  { mb: 2048, label: '2 ГБ' },
+  { mb: 1024, label: '1 ГБ' },
+  { mb: 512, label: '512 МБ' },
+  { mb: 0, label: 'Без ограничения' }
+]
+function normalizeCacheLimitMB (value) {
+  if (value === 0 || value === '0') return 0
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return CACHE_LIMIT_DEFAULT_MB
+  return Math.round(n)
+}
+function cacheLimitBytes (mb) {
+  const value = normalizeCacheLimitMB(mb)
+  return value > 0 ? value * 1024 * 1024 : 0
+}
+
+module.exports = { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, readX11EnvironmentFromSession, x11DisplayEnvironment, readX11EnvironmentFromProcess, handlePopoutFullscreenKey, chatPopoutScript, stableSenderHash, normalizeSenderName, senderAvatarPath, senderFilterKey, normalizeHiddenSenders, senderFilterScript, domProbeScript, CACHE_LIMIT_DEFAULT_MB, CACHE_LIMIT_CHOICES, normalizeCacheLimitMB, cacheLimitBytes }

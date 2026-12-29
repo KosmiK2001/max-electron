@@ -6,7 +6,7 @@
 
 const { app, BrowserWindow, Tray, Menu, MenuItem, nativeImage, shell, session, ipcMain } = require('electron')
 const fs = require('fs')
-const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript, senderFilterScript, domProbeScript, normalizeHiddenSenders, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, x11DisplayEnvironment, handlePopoutFullscreenKey } = require('./features')
+const { normalizeTheme, chatUrlFrom, themeStorageScript, openChatDevtoolsScript, chatPopoutScript, senderFilterScript, domProbeScript, normalizeHiddenSenders, x11WindowRoleArgs, setChatPopoutRole, chatPopoutDecorationReady, applyChatPopoutRoleWithRetries, x11DisplayEnvironment, handlePopoutFullscreenKey, CACHE_LIMIT_DEFAULT_MB, CACHE_LIMIT_CHOICES, normalizeCacheLimitMB, cacheLimitBytes } = require('./features')
 const { join } = require('path')
 
 // Electron may sanitize the process environment after startup. Keep only the
@@ -118,6 +118,7 @@ const DEFAULTS = {
   openChatFullscreen: false,
   hiddenSenders: [],       // список скрытых отправителей (локальный фильтр)
   hideSelectedSenders: true, // применять локальный фильтр отправителей
+  cacheLimitMB: CACHE_LIMIT_DEFAULT_MB, // лимит HTTP-кэша Chromium, МБ (0 = без лимита)
   bounds: null             // {x,y,width,height,maximized}
 }
 
@@ -144,6 +145,7 @@ function loadConfig () {
   config.openChatFullscreen = config.openChatFullscreen === true
   config.hiddenSenders = normalizeHiddenSenders(config.hiddenSenders)
   config.hideSelectedSenders = config.hideSelectedSenders !== false
+  config.cacheLimitMB = normalizeCacheLimitMB(config.cacheLimitMB)
   return config
 }
 
@@ -166,6 +168,10 @@ const state = {
   wantShow: false,       // просили показать окно до готовности страницы
   forceQuit: false
 }
+
+// Лимит HTTP-кэша Chromium. Переключатель обязан быть добавлен ДО app.ready().
+const DISK_CACHE_BYTES = cacheLimitBytes(state.config.cacheLimitMB)
+if (DISK_CACHE_BYTES > 0) app.commandLine.appendSwitch('disk-cache-size', String(DISK_CACHE_BYTES))
 
 // ---------------------------------------------------------------------------
 // Единый экземпляр: второй запуск поднимает существующее окно
@@ -854,8 +860,23 @@ function settingsSubmenu () {
     checked: c.theme === value,
     click: () => setTheme(value)
   }))
+  const cacheChoices = CACHE_LIMIT_CHOICES.map(({ mb, label }) => ({
+    label,
+    type: 'radio',
+    checked: normalizeCacheLimitMB(c.cacheLimitMB) === mb,
+    click: () => setCacheLimitMB(mb)
+  }))
   return [
     { label: 'Тема', submenu: themeChoices },
+    {
+      label: 'Кэш',
+      submenu: [
+        ...cacheChoices,
+        { type: 'separator' },
+        { label: 'Очистить кэш сейчас', click: clearCacheNow },
+        { label: 'Смена лимита — после перезапуска', enabled: false }
+      ]
+    },
     { type: 'separator' },
     {
       label: 'Открывать текущий чат отдельно (Alt+W)',
@@ -916,6 +937,18 @@ function setHideSelectedSenders (enabled) {
     })
   }
   refreshMenus()
+}
+
+function setCacheLimitMB (mb) {
+  state.config.cacheLimitMB = normalizeCacheLimitMB(mb)
+  saveConfig()
+  refreshMenus()
+}
+
+function clearCacheNow () {
+  session.defaultSession.clearCache()
+    .then(() => { console.info('[max-electron] HTTP cache cleared') })
+    .catch((e) => console.error('[max-electron] clear cache:', e && e.message))
 }
 
 function buildTrayMenu () {
