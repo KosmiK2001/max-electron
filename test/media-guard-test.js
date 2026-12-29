@@ -215,6 +215,7 @@ test('видео с постером: источники снимаются, п�
   assert.ok(gate, 'должна быть кнопка-заглушка')
   assert.equal(gate.className.includes('--placeholder'), false)
   assert.equal(host.classList.contains('max-shell-media-host'), true)
+  assert.equal(host.classList.contains('max-shell-media-blocked'), true)
 
   gate.click()
   assert.equal(video.dataset.maxShellAllowed, '1')
@@ -222,6 +223,7 @@ test('видео с постером: источники снимаются, п�
   assert.equal(source.getAttribute('src'), 'https://cdn.example/video.mp4')
   assert.equal(video.getAttribute('preload'), null)
   assert.equal(host.querySelector('.max-shell-media-gate'), null)
+  assert.equal(host.classList.contains('max-shell-media-blocked'), false)
   assert.equal(video.play, FakeVideo.prototype.play)
   assert.equal(video.nativePlayCalls, 1)
 })

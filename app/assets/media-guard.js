@@ -14,6 +14,7 @@
   const STYLE_ID = 'max-shell-media-style'
   const GATE_CLASS = 'max-shell-media-gate'
   const HOST_CLASS = 'max-shell-media-host'
+  const HOST_BLOCKED_CLASS = 'max-shell-media-blocked'
   const GESTURE_WINDOW_MS = 1500
   const SWEEP_MS = 1200
 
@@ -35,7 +36,12 @@
       '.' + GATE_CLASS + ' .max-shell-media-gate-btn{display:flex;align-items:center;justify-content:center;gap:6px;min-width:44px;height:44px;padding:0 12px;border-radius:22px;background:rgba(0,0,0,.55);color:#fff;font:600 13px/1 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.35)}',
       '.' + GATE_CLASS + ':hover .max-shell-media-gate-btn{background:rgba(0,0,0,.72)}',
       '.' + GATE_CLASS + ' svg{width:20px;height:20px;fill:currentColor;display:block}',
-      '.' + GATE_CLASS + '--placeholder{background:#1f2023}'
+      '.' + GATE_CLASS + '--placeholder{background:#1f2023}',
+      // Прячем родные контролы MAX (кнопка play и кольцо-спиннер «буферизации»):
+      // без источника видео не дождётся canplay и спиннер крутится вечно,
+      // хотя ничего не скачивается. Оставляем только сам <video> (постер) и
+      // нашу кнопку ▶.
+      '.' + HOST_CLASS + '.' + HOST_BLOCKED_CLASS + ' > *:not(video):not(.' + GATE_CLASS + '){visibility:hidden !important}'
     ].join('')
     ;(document.head || document.documentElement).appendChild(st)
   }
@@ -73,6 +79,8 @@
 
   const removeGate = (video) => {
     const gate = video.__maxShellGate
+    const host = (gate && gate.parentElement) || video.parentElement
+    if (host && host.classList) host.classList.remove(HOST_BLOCKED_CLASS)
     if (gate && gate.parentNode) gate.parentNode.removeChild(gate)
     video.__maxShellGate = null
   }
@@ -83,6 +91,7 @@
     if (!host) return
     ensureStyle()
     if (host.classList && !host.classList.contains(HOST_CLASS)) host.classList.add(HOST_CLASS)
+    if (host.classList) host.classList.add(HOST_BLOCKED_CLASS)
     const preview = hasPreview(video)
     const gate = document.createElement('button')
     gate.type = 'button'
