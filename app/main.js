@@ -382,12 +382,6 @@ const TB_CSS = `
 #max-shell-content {
   position: fixed !important; top: ${TB_HEIGHT}px !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
   overflow: hidden !important;
-  /* Делаем обёртку containing block для position:fixed потомков (transform).
-     Иначе полноэкранный слой звонка (position:fixed; inset:0) растягивается
-     на всё окно, уезжает под титлбар, и кнопки «Добавить в звонок»/стрелка
-     сверху обрезаются нашей полосой. С transform они отсчитываются от
-     обёртки, т.е. начинаются ровно под титлбаром. */
-  transform: translateZ(0);
 }
 #max-shell-content > * { height: 100% !important; }
 /* ФИКС «утопающего» поля ввода. Страница держит height:100vh на layout-цепочке
@@ -405,8 +399,15 @@ const TB_CSS = `
 #max-shell-content .app > .aside,
 #max-shell-content .main > .content:first-child,
 #max-shell-content .layer,
-#max-shell-content .openedChat,
-#max-shell-content .calls { height: 100% !important; max-height: 100% !important; }
+#max-shell-content .openedChat { height: 100% !important; max-height: 100% !important; }
+/* Экран звонка — position:fixed; inset:0 (.calls.svelte-…). Он растягивается
+   на всё окно и верхние кнопки («Добавить в звонок», развернуть) заходят под
+   наш 38px титлбар. Сдвигаем слой вниз ровно на высоту титлбара; top+bottom
+   задают высоту, поэтому height:auto, иначе 100% вытолкнет нижнюю панель
+   звонка за край. (Глобальный transform на обёртке не используем: он сдвинул
+   бы все position:fixed меню/попапы, координаты которых считаются от
+   вьюпорта.) */
+#max-shell-content .calls { top: ${TB_HEIGHT}px !important; height: auto !important; max-height: none !important; }
 #max-shell-content .app > .main { height: calc(100% - 4px) !important; max-height: calc(100% - 4px) !important; }
 /* В светлой теме --background-secondary (#f5f7fa) почти совпадает с белым
    фоном меню — hover есть, но практически невидим. Используем заметный,
