@@ -119,6 +119,7 @@ const DEFAULTS = {
   hiddenSenders: [],       // список скрытых отправителей (локальный фильтр)
   hideSelectedSenders: true, // применять локальный фильтр отправителей
   cacheLimitMB: CACHE_LIMIT_DEFAULT_MB, // лимит HTTP-кэша Chromium, МБ (0 = без лимита)
+  mediaAutoplay: true,     // проигрывать видео/GIF/кружки автоматически (false = постер + клик)
   bounds: null             // {x,y,width,height,maximized}
 }
 
@@ -146,6 +147,7 @@ function loadConfig () {
   config.hiddenSenders = normalizeHiddenSenders(config.hiddenSenders)
   config.hideSelectedSenders = config.hideSelectedSenders !== false
   config.cacheLimitMB = normalizeCacheLimitMB(config.cacheLimitMB)
+  config.mediaAutoplay = config.mediaAutoplay !== false
   return config
 }
 
@@ -523,6 +525,28 @@ function injectTitlebar (win) {
 
   // --- Дедупликация системных уведомлений ---
   injectNotifDedupe(win)
+
+  // --- Видео/GIF/кружки: постер + клик (когда автоплей выключен) ---
+  injectMediaGuard(win)
+}
+
+// Инжект media-guard.js: блокирует автозагрузку/автопроигрывание <video>
+// (обычные видео, GIF, кружки) до клика пользователя.
+function injectMediaGuard (win) {
+  if (!win || win.isDestroyed()) return
+  const wc = win.webContents
+  let src
+  try {
+    src = fs.readFileSync(join(__dirname, 'assets', 'media-guard.js'), 'utf8')
+  } catch (e) {
+    console.error('[max-electron] read media-guard.js:', e && e.message)
+    return
+  }
+  const auto = state.config.mediaAutoplay !== false
+  Promise.resolve()
+    .then(() => wc.executeJavaScript(`window.__MAX_MEDIA_AUTOPLAY__ = ${auto ? 'true' : 'false'}; true`, false))
+    .then(() => wc.executeJavaScript(src, false))
+    .catch((e) => console.error('[max-electron] inject media guard:', e && e.message))
 }
 
 // Инжект notif-dedupe.js: перехватывает Notification и подавляет точные повторы
@@ -674,6 +698,7 @@ function openChatWindow (url, title) {
     if (chat.isDestroyed() || !isTrusted(chat.webContents.getURL())) return
     chat.webContents.executeJavaScript(chatPopoutScript(state.config.theme), false)
       .then(() => chat.webContents.executeJavaScript(senderFilterScript(state.config.hiddenSenders, state.config.hideSelectedSenders), false))
+      .then(() => injectMediaGuard(chat))
       .catch((e) => {
         console.error('[max-electron] inject chat-only view/filter:', e && e.message)
       })
@@ -895,6 +920,12 @@ function settingsSubmenu () {
       type: 'checkbox',
       checked: c.hideSelectedSenders,
       click: (item) => setHideSelectedSenders(item.checked)
+    },
+    {
+      label: 'Проигрывать видео и GIF автоматически',
+      type: 'checkbox',
+      checked: c.mediaAutoplay !== false,
+      click: (item) => setMediaAutoplay(item.checked)
     }
   ]
 }
@@ -935,6 +966,18 @@ function setHideSelectedSenders (enabled) {
     win.webContents.executeJavaScript(senderFilterScript(state.config.hiddenSenders, state.config.hideSelectedSenders), false).catch((e) => {
       console.error('[max-electron] update sender filter:', e && e.message)
     })
+  }
+  refreshMenus()
+}
+
+function setMediaAutoplay (enabled) {
+  state.config.mediaAutoplay = enabled !== false
+  saveConfig()
+  const flag = state.config.mediaAutoplay ? 'true' : 'false'
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed() || !isTrusted(win.webContents.getURL())) continue
+    win.webContents.executeJavaScript(`window.__maxShellMedia ? window.__maxShellMedia.setAuto(${flag}) : 'no-script'`, false)
+      .catch((e) => console.error('[max-electron] update media guard:', e && e.message))
   }
   refreshMenus()
 }
