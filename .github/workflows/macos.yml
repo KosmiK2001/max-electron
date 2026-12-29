@@ -16,16 +16,12 @@ permissions:
 
 jobs:
   build:
-    name: macOS ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-          - arch: x64
-            runner: macos-15-intel
+    # One Mac runner packages both architectures: the Electron runtime is
+    # prebuilt for arm64/x64, so building the app bundle is cross-arch.
+    # (GitHub-hosted macOS capacity has been tight since Nov 2026; using one
+    # runner instead of two doubles the chance of getting a machine.)
+    name: macOS arm64 + x64
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -49,20 +45,22 @@ jobs:
           V="${V#v}"
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
-      - name: Build app, zip and dmg
+      - name: Build arm64 and x64
         env:
           VERSION: ${{ steps.ver.outputs.version }}
-          MACOS_ARCH: ${{ matrix.arch }}
         run: |
-          tools/build-macos.sh
+          tools/build-macos.sh arm64
+          tools/build-macos.sh x64
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: MAX-Desktop-macos-${{ matrix.arch }}-${{ steps.ver.outputs.version }}
+          name: MAX-Desktop-macos-${{ steps.ver.outputs.version }}
           path: |
-            dist/MAX-Desktop-*-macos-${{ matrix.arch }}.zip
-            dist/MAX-Desktop-*-macos-${{ matrix.arch }}.dmg
+            dist/MAX-Desktop-*-macos-arm64.zip
+            dist/MAX-Desktop-*-macos-arm64.dmg
+            dist/MAX-Desktop-*-macos-x64.zip
+            dist/MAX-Desktop-*-macos-x64.dmg
           if-no-files-found: error
 
       - name: Attach to GitHub release (tags only)
@@ -72,7 +70,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/MAX-Desktop-*-macos-${{ matrix.arch }}.zip dist/MAX-Desktop-*-macos-${{ matrix.arch }}.dmg --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$TAG" dist/MAX-Desktop-*-macos-arm64.zip dist/MAX-Desktop-*-macos-arm64.dmg dist/MAX-Desktop-*-macos-x64.zip dist/MAX-Desktop-*-macos-x64.dmg --repo "$GITHUB_REPOSITORY" --clobber
           else
             echo "Release $TAG not found yet; build artifacts are available in Actions artifacts."
           fi
