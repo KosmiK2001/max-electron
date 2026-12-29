@@ -15,6 +15,7 @@ const x11Env = x11DisplayEnvironment(process.env)
 
 const WEB_URL = 'https://web.max.ru/'
 const APP_NAME = 'MAX'
+const IS_MAC = process.platform === 'darwin'
 
 // ---------------------------------------------------------------------------
 // Сетевая поверхность движка — БЕЛЫЙ СПИСОК.
@@ -99,7 +100,7 @@ app.commandLine.appendSwitch('host-resolver-rules',
 // версию — поэтому подменяем на чистый Chrome.
 const UA_PLATFORM = process.platform === 'win32'
   ? 'Windows NT 10.0; Win64; x64'
-  : 'X11; Linux x86_64'
+  : (IS_MAC ? 'Macintosh; Intel Mac OS X 10_15_7' : 'X11; Linux x86_64')
 const USER_AGENT = `Mozilla/5.0 (${UA_PLATFORM}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36`
 
 // ---------------------------------------------------------------------------
@@ -221,7 +222,11 @@ function createWindow () {
     // titleBarOverlay НЕ используем: он рисует кнопки ПОВЕРХ контента,
     // а web.max.ru имеет собственную шапку на всю ширину — получался
     // «инородный кусок внутри окна».
-    frame: false,
+    // macOS: нативные «светофоры» (hiddenInset) поверх нашей же полосы;
+    // свои кнопки окна на mac не рисуем (см. TB_JS/IS_MAC).
+    ...(IS_MAC
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } }
+      : { frame: false }),
     backgroundColor: '#F4F6F9',
     webPreferences: {
       nodeIntegration: false,
@@ -343,8 +348,8 @@ const TB_CSS = `
   user-select: none !important; -webkit-user-select: none !important;
   -webkit-app-region: drag !important; app-region: drag !important;
 }
-#max-shell-title { display: flex !important; align-items: center !important; gap: 8px !important; padding-left: 10px !important; }
-#max-shell-dot { width: 10px !important; height: 10px !important; border-radius: 50% !important; background: #2C7BE5 !important; }
+#max-shell-title { display: flex !important; align-items: center !important; gap: 8px !important; padding-left: ${IS_MAC ? '84px' : '10px'} !important; }
+#max-shell-dot { ${IS_MAC ? 'display: none !important;' : ''} width: 10px !important; height: 10px !important; border-radius: 50% !important; background: #2C7BE5 !important; }
 #max-shell-badge {
   display: none !important; min-width: 18px !important; height: 18px !important; padding: 0 5px !important;
   border-radius: 9px !important; background: #DD2C00 !important; color: #fff !important;
@@ -427,6 +432,11 @@ const TB_CSS = `
 // Инъекция выполняется в главном мире страницы (executeJavaScript), поэтому
 // работает даже при contextIsolation: детям body придаётся обёртка, вешается
 // MutationObserver на случай портальных модалок, кнопки wired на preload-API.
+const TB_WIN_BUTTONS = IS_MAC ? '' :
+      '<button id="max-shell-min" title="\u0421\u0432\u0435\u0440\u043D\u0443\u0442\u044C"><svg viewBox="0 0 14 14"><path d="M2 7h10"/></svg></button>' +
+      '<button id="max-shell-max" title="\u0420\u0430\u0437\u0432\u0435\u0440\u043d\u0443\u0442\u044c"><svg viewBox="0 0 14 14"><rect x="2.5" y="2.5" width="9" height="9" rx="1"/></svg></button>' +
+      '<button id="max-shell-close" title="\u0417\u0430\u043a\u0440\u044b\u0442\u044c"><svg viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8"/></svg></button>'
+
 const TB_JS = `(async () => {
   if (document.getElementById('max-shell-titlebar')) return 'exists'
   if (!document.body) return 'no-body'
@@ -450,9 +460,7 @@ const TB_JS = `(async () => {
         '<button id="max-shell-scroll-up" title="\u041F\u0440\u043E\u043A\u0440\u0443\u0442\u0438\u0442\u044C \u0447\u0430\u0442 \u043D\u0430 \u0441\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u0432\u0432\u0435\u0440\u0445"><svg viewBox="0 0 14 14"><path d="M3.5 8.5L7 5l3.5 3.5"/></svg></button>' +
         '<button id="max-shell-scroll-down" title="\u041F\u0440\u043E\u043A\u0440\u0443\u0442\u0438\u0442\u044C \u0447\u0430\u0442 \u043D\u0430 \u0441\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u0432\u043D\u0438\u0437"><svg viewBox="0 0 14 14"><path d="M3.5 5.5L7 9l3.5-3.5"/></svg></button>' +
       '</div>' +
-      '<button id="max-shell-min" title="\u0421\u0432\u0435\u0440\u043D\u0443\u0442\u044C"><svg viewBox="0 0 14 14"><path d="M2 7h10"/></svg></button>' +
-      '<button id="max-shell-max" title="\u0420\u0430\u0437\u0432\u0435\u0440\u043d\u0443\u0442\u044c"><svg viewBox="0 0 14 14"><rect x="2.5" y="2.5" width="9" height="9" rx="1"/></svg></button>' +
-      '<button id="max-shell-close" title="\u0417\u0430\u043a\u0440\u044b\u0442\u044c"><svg viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8"/></svg></button>' +
+      '${TB_WIN_BUTTONS}' +
     '</div>'
   document.body.appendChild(tb)
 
@@ -480,7 +488,7 @@ const TB_JS = `(async () => {
     const A = window.__maxShellScroll
     if (g) g.classList.toggle('off', !(A && A.available()))
   }, 1000)
-  tb.addEventListener('dblclick', (e) => { if (!e.target.closest('#max-shell-actions') && S) S.toggleMaximize() })
+  if (${IS_MAC ? 'false' : 'true'}) tb.addEventListener('dblclick', (e) => { if (!e.target.closest('#max-shell-actions') && S) S.toggleMaximize() })
   const setMaxGlyph = (max) => {
     const b = document.getElementById('max-shell-max')
     if (!b) return
@@ -824,6 +832,14 @@ function updateBadge () {
 function updateTrayIcon () {
   diagLog('tray', { tray: !!state.tray, unread: state.unreadMessages, has1x: !!state.trayUnreadIcon1x, len1x: (state.trayUnreadIcon1x || '').length, len2x: (state.trayUnreadIcon2x || '').length, scale: require('electron').screen.getPrimaryDisplay().scaleFactor })
   if (!state.tray) return
+  if (IS_MAC) {
+    const img = nativeImage.createFromPath(ICONS.tray)
+    img.setTemplateImage(true)
+    state.tray.setImage(img)
+    state.tray.setTitle(state.unreadMessages > 0 ? String(state.unreadMessages) : '')
+    state.tray.setToolTip(state.unreadMessages > 0 ? `${APP_NAME} — ${state.unreadMessages} новых сообщений` : APP_NAME)
+    return
+  }
   if (state.unreadMessages > 0) {
     // цифра сообщений отрисована рендером (canvas) — берём готовую иконку
     const d = state.trayUnreadIcon1x
@@ -855,7 +871,15 @@ function updateTrayIcon () {
 // ---------------------------------------------------------------------------
 function createTray () {
   if (state.tray || !state.config.tray) return
-  state.tray = new Tray(ICONS.tray)
+  let trayImage = ICONS.tray
+  if (IS_MAC) {
+    // Menu bar на macOS: монохромная template-иконка (адаптируется к теме).
+    // Счётчик рисуем текстом рядом (setTitle в updateTrayIcon).
+    const img = nativeImage.createFromPath(ICONS.tray)
+    img.setTemplateImage(true)
+    trayImage = img
+  }
+  state.tray = new Tray(trayImage)
   diagLog('createTray', { bounds: state.tray.getBounds(), scale: require('electron').screen.getPrimaryDisplay().scaleFactor })
   state.tray.setContextMenu(buildTrayMenu())
   state.tray.setToolTip(APP_NAME)
@@ -868,7 +892,9 @@ function createTray () {
   // переподнималось, но никогда не пряталось. То же самое для клика, когда
   // пользователь работает в другом окне. Соседние обёртки (WhatsApp, Viber)
   // считают toggle по isVisible() — держим ту же семантику.
-  state.tray.on('click', () => {
+  // На macOS меню открывается кликом по иконке в menu bar; toggle окна по
+  // клику там не нужен и мешал бы меню.
+  if (!IS_MAC) state.tray.on('click', () => {
     const w = state.win
     if (!w) return
     // свернутое окно — не «спрятать», а «восстановить»: на Linux свёрнутое
@@ -1038,13 +1064,18 @@ function quit () {
 // ---------------------------------------------------------------------------
 function buildAppMenu () {
   const roles = (list) => list.map(role => ({ role }))
-  const template = [
-    { label: APP_NAME, submenu: [ { role: 'about' }, { role: 'separator' }, { role: 'quit' } ] },
-    { label: 'Настройки', submenu: settingsSubmenu() },
-    { label: 'Правка', submenu: roles(['undo', 'redo', 'separator', 'cut', 'copy', 'paste', 'selectAll']) },
-    { label: 'Вид', submenu: roles(['reload', 'forceReload', 'toggleDevTools', 'separator', 'resetZoom', 'zoomIn', 'zoomOut', 'separator', 'togglefullscreen']) },
-    { label: 'Окно', submenu: roles(['minimize', 'zoom', 'close']) }
-  ]
+  const settingsItem = { label: 'Настройки', submenu: settingsSubmenu() }
+  const editItem = { label: 'Правка', submenu: roles(['undo', 'redo', 'separator', 'cut', 'copy', 'paste', 'selectAll']) }
+  const viewItem = { label: 'Вид', submenu: roles(['reload', 'forceReload', 'toggleDevTools', 'separator', 'resetZoom', 'zoomIn', 'zoomOut', 'separator', 'togglefullscreen']) }
+  const windowItem = { label: 'Окно', submenu: roles(['minimize', 'zoom', 'close']) }
+  // macOS: первым обязан идти appMenu (About/Hide/Quit, Cmd+Q); без него
+  // стандартные Cmd-сочетания и меню приложения работают нештатно.
+  const template = IS_MAC
+    ? [ { role: 'appMenu' }, settingsItem, editItem, viewItem, windowItem ]
+    : [
+        { label: APP_NAME, submenu: [ { role: 'about' }, { role: 'separator' }, { role: 'quit' } ] },
+        settingsItem, editItem, viewItem, windowItem
+      ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
@@ -1111,7 +1142,9 @@ app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => {
-  // на Linux не выходим при закрытии окна — живём в трее
+  // на Linux не выходим при закрытии окна — живём в трее.
+  // на macOS приложение остаётся в Dock, пока не выбран Cmd+Q/«Выйти».
+  if (process.platform === 'darwin') return
   if (process.platform !== 'linux' || !state.config.tray) quit()
 })
 

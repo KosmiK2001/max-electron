@@ -148,6 +148,31 @@ MSI ставится **per-user** в `%LOCALAPPDATA%\Programs\MAX Desktop` (бе
 Настройки и кэш в `%APPDATA%\MAX` установщик не трогает. Тихая установка:
 `msiexec /i MAX-Desktop-1.0.43-x64.msi /qn`.
 
+## Сборка для macOS
+
+Собирается на macOS (локально или в GitHub Actions workflow `macOS build`,
+`.github/workflows/macos.yml` — вручную `workflow_dispatch` или по тегу `v*`):
+
+```sh
+tools/build-macos.sh arm64   # или x64
+```
+
+Скрипт берёт официальный `electron-v<версия>-darwin-<arch>.zip`, сворачивает
+`Electron.app` в `MAX Desktop.app` (bundle id `ru.kosmik2001.max-desktop`,
+иконка `.icns`, `NSCameraUsageDescription`/`NSMicrophoneUsageDescription` для
+звонков), кладёт `app/` в `Contents/Resources/app`, подписывает **ad-hoc**
+(`codesign --sign -`) и пакует `dist/MAX-Desktop-<версия>-macos-<arch>.zip` и
+`.dmg`. На Apple Silicon ad-hoc подписи достаточно для запуска; Gatekeeper
+всё равно попросит «Открыть» через контекстное меню (или снимите карантин
+`xattr -dr com.apple.quarantine`), пока не появится Developer ID сертификат и
+нотаризация. Workflow на теге прикрепляет zip/dmg к релизу; для ручного
+запуска артефакты лежат в разделе Actions.
+
+На macOS окно использует нативные «светофоры» (`titleBarStyle: hiddenInset`)
+поверх нашей полосы, меню — стандартный `appMenu`, трей — template-иконку в
+меню-баре с числом непрочитанных рядом, Dock badge — через
+`app.setBadgeCount`. Профиль: `~/Library/Application Support/MAX`.
+
 ## Установка в Gentoo
 
 ebuild `net-im/max-electron` в оверлее
