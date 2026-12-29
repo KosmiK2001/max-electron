@@ -171,7 +171,7 @@ function createPage ({ autoplay = false } = {}) {
   }
 }
 
-function mountVideo (page, { poster = false, autoplay = false, direct = false, mark = false } = {}) {
+function mountVideo (page, { poster = false, autoplay = false, direct = false, mark = false, ancestors = [] } = {}) {
   const host = page.document.createElement('div')
   const video = page.document.createElement('video')
   if (poster) video.setAttribute('poster', 'poster.jpg')
@@ -190,7 +190,14 @@ function mountVideo (page, { poster = false, autoplay = false, direct = false, m
     host.appendChild(markEl)
   }
   host.appendChild(video)
-  page.document.body.appendChild(host)
+  let top = host
+  for (const cls of ancestors) {
+    const wrap = page.document.createElement('div')
+    wrap.className = cls
+    wrap.appendChild(top)
+    top = wrap
+  }
+  page.document.body.appendChild(top)
   return { host, video, source: video.querySelector('source') }
 }
 
@@ -242,13 +249,32 @@ test('видео с прямым src (без <source>) тоже блокируе
   assert.equal(video.getAttribute('src'), 'https://cdn.example/video.mp4')
 })
 
-test('после клика пользователя (жест) MAX создаёт видео уже разрешённым', () => {
+test('после клика пользователя (жест) видео просмотрщика создаётся уже разрешённым', () => {
   const page = createPage({ autoplay: false })
   page.pointerDown()
   const { video, source } = mountVideo(page)
   page.api.block(video)
   assert.equal(video.dataset.maxShellAllowed, '1')
   assert.equal(video.dataset.maxShellBlocked, undefined)
+  assert.equal(source.getAttribute('src'), 'https://cdn.example/video.mp4')
+})
+
+test('видео в пузыре сообщения после клика по чату всё равно блокируется', () => {
+  const page = createPage({ autoplay: false })
+  page.pointerDown()
+  const { video, source, host } = mountVideo(page, { ancestors: ['messageWrapper'] })
+  page.api.block(video)
+  assert.equal(video.dataset.maxShellBlocked, '1')
+  assert.equal(source.getAttribute('src'), null)
+  assert.ok(host.querySelector('.max-shell-media-gate'))
+})
+
+test('кружок (.videoMessage) после клика создаётся разрешённым', () => {
+  const page = createPage({ autoplay: false })
+  page.pointerDown()
+  const { video, source } = mountVideo(page, { ancestors: ['messageWrapper', 'videoMessage'] })
+  page.api.block(video)
+  assert.equal(video.dataset.maxShellAllowed, '1')
   assert.equal(source.getAttribute('src'), 'https://cdn.example/video.mp4')
 })
 

@@ -133,7 +133,13 @@
     if (video.dataset && video.dataset.maxShellAllowed === '1') return
     if (video.dataset && video.dataset.maxShellBlocked === '1') { addGate(video); return }
     if (video.srcObject) return
-    if (Date.now() - lastGesture < GESTURE_WINDOW_MS) {
+    // Жест разрешает воспроизведение только там, где MAX создаёт <video>
+    // именно в ответ на клик: полноэкранный просмотрщик (вне .messageWrapper)
+    // и кружок (.videoMessage). Видео и GIF в пузыре сообщения, появившиеся
+    // после клика по чату в списке, — это обычный автозапуск, их блокируем.
+    const inMessage = !!(video.closest && video.closest('.messageWrapper'))
+    const inVideoMessage = !!(video.closest && video.closest('.videoMessage'))
+    if (Date.now() - lastGesture < GESTURE_WINDOW_MS && (!inMessage || inVideoMessage)) {
       if (video.dataset) video.dataset.maxShellAllowed = '1'
       return
     }
