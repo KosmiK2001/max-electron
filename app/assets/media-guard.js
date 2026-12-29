@@ -77,10 +77,25 @@
     gate.style.height = vr.height + 'px'
   }
 
+  const isTightHost = (video, host) => {
+    // Скрывать родные контролы MAX можно только у компактного контейнера
+    // видео (сам пузырь/плеер), а не у body или полноэкранного слоя:
+    // иначе правило visibility:hidden накроет всю соседнюю вёрстку.
+    try {
+      const hr = host.getBoundingClientRect()
+      const vr = video.getBoundingClientRect()
+      if (!hr.width || !hr.height || !vr.width || !vr.height) return false
+      return hr.width * hr.height <= vr.width * vr.height * 2.5 + 1000
+    } catch (_) { return false }
+  }
+
   const removeGate = (video) => {
     const gate = video.__maxShellGate
     const host = (gate && gate.parentElement) || video.parentElement
-    if (host && host.classList) host.classList.remove(HOST_BLOCKED_CLASS)
+    if (host && host.classList) {
+      host.classList.remove(HOST_BLOCKED_CLASS)
+      if (!host.querySelector || !host.querySelector('.' + GATE_CLASS)) host.classList.remove(HOST_CLASS)
+    }
     if (gate && gate.parentNode) gate.parentNode.removeChild(gate)
     video.__maxShellGate = null
   }
@@ -88,10 +103,10 @@
   const addGate = (video) => {
     if (video.__maxShellGate && video.__maxShellGate.isConnected !== false) return
     const host = video.parentElement
-    if (!host) return
+    if (!host || host === document.body || host === document.documentElement) return
     ensureStyle()
     if (host.classList && !host.classList.contains(HOST_CLASS)) host.classList.add(HOST_CLASS)
-    if (host.classList) host.classList.add(HOST_BLOCKED_CLASS)
+    if (host.classList && isTightHost(video, host)) host.classList.add(HOST_BLOCKED_CLASS)
     const preview = hasPreview(video)
     const gate = document.createElement('button')
     gate.type = 'button'
@@ -139,6 +154,11 @@
   const block = (video) => {
     if (auto) return
     if (!video || video.tagName !== 'VIDEO') return
+    // <video>, добавленный MAX напрямую в body/html (служебный/скрытый плеер),
+    // не трогаем: его «хост» — вся страница, и оверлей/скрытие соседей
+    // превратили бы окно в пустое белое поле.
+    const parent = video.parentElement
+    if (!parent || parent === document.body || parent === document.documentElement) return
     if (video.dataset && video.dataset.maxShellAllowed === '1') return
     if (video.dataset && video.dataset.maxShellBlocked === '1') { addGate(video); return }
     if (video.srcObject) return

@@ -296,6 +296,39 @@ test('setAuto(true) снимает блокировки, setAuto(false) блок
   assert.equal(b.video.dataset.maxShellBlocked, '1')
 })
 
+test('видео, добавленное прямо в body, не блокируется и не прячет страницу', () => {
+  const page = createPage({ autoplay: false })
+  const v = page.document.createElement('video')
+  const s = page.document.createElement('source')
+  s.setAttribute('src', 'https://cdn.example/helper.mp4')
+  v.appendChild(s)
+  page.document.body.appendChild(v)
+  page.api.block(v)
+  assert.equal(v.dataset.maxShellBlocked, undefined)
+  assert.equal(s.getAttribute('src'), 'https://cdn.example/helper.mp4')
+  assert.equal(page.document.body.classList.contains('max-shell-media-blocked'), false)
+  assert.equal(page.document.body.classList.contains('max-shell-media-host'), false)
+})
+
+test('у большого контейнера родные контролы не скрываются, но кнопка-заглушка есть', () => {
+  const page = createPage({ autoplay: false })
+  const host = page.document.createElement('div')
+  host._width = 1920
+  host._height = 1080
+  const v = page.document.createElement('video')
+  v._width = 320
+  v._height = 180
+  const s = page.document.createElement('source')
+  s.setAttribute('src', 'https://cdn.example/v.mp4')
+  v.appendChild(s)
+  host.appendChild(v)
+  page.document.body.appendChild(host)
+  page.api.block(v)
+  assert.equal(v.dataset.maxShellBlocked, '1')
+  assert.equal(host.classList.contains('max-shell-media-blocked'), false)
+  assert.ok(host.querySelector('.max-shell-media-gate'))
+})
+
 test('в режиме автоплея блокировка не срабатывает', () => {
   const page = createPage({ autoplay: true })
   const { video, source } = mountVideo(page)
