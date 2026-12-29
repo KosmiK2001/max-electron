@@ -127,6 +127,27 @@ SHA256 по `SHASUMS256.txt`, кладёт `app/` в `resources/app`, переи
 DPAPI/App-Bound Encryption; вход выполняется один раз (SMS/QR), дальше
 сессия живёт в `%APPDATA%\MAX`.
 
+## Сборка MSI для Windows
+
+Из готовой Windows-сборки (zip или распакованной папки) на Windows-машине с
+[WiX Toolset v5](https://wixtoolset.org/) (`wix.exe`; v7 требует принятия
+OSMF EULA, поэтому закреплена v5):
+
+```powershell
+# из релизного zip (версия берётся из имени MAX-Desktop-v1.0.43-win32-x64.zip)
+.\tools\build-msi.ps1 -Zip .\MAX-Desktop-v1.0.43-win32-x64.zip
+
+# или из распакованной папки
+.\tools\build-msi.ps1 -SourceDir .\MAX-Desktop-win32-x64 -Version 1.0.43 -Output .\MAX-Desktop-1.0.43-x64.msi
+```
+
+MSI ставится **per-user** в `%LOCALAPPDATA%\Programs\MAX Desktop` (без прав
+администратора), создаёт ярлыки в меню «Пуск» и на рабочем столе, появляется в
+«Установке и удалении программ». `UpgradeCode` постоянный (`9E3F6C2A-…`), поэтому
+установка новой версии поверх старой сносит предыдущую (`MajorUpgrade`).
+Настройки и кэш в `%APPDATA%\MAX` установщик не трогает. Тихая установка:
+`msiexec /i MAX-Desktop-1.0.43-x64.msi /qn`.
+
 ## Установка в Gentoo
 
 ebuild `net-im/max-electron` в оверлее

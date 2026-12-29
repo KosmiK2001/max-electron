@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MSI for MAX Desktop (per-user install).
+     @SOURCEDIR@ - extracted MAX-Desktop-win32-x64 folder (contains MAX.exe).
+     @VERSION@   - numeric version like 1.0.43 (MSI ProductVersion).
+     UpgradeCode is constant: MajorUpgrade removes the previous version on upgrade. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="MAX Desktop"
+           Manufacturer="kosmik2001"
+           Version="@VERSION@"
+           UpgradeCode="9E3F6C2A-5B7D-4C1E-8A6F-3D2B9C4E7A15"
+           Language="1033"
+           Scope="perUser">
+    <SummaryInformation Description="MAX Desktop @VERSION@ setup" Manufacturer="kosmik2001" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of MAX Desktop is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="MAX Desktop" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="MAX Desktop" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="Shortcuts" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <!-- All Electron runtime + resources/app files from @SOURCEDIR@ -->
+    <ComponentGroup Id="AppFiles">
+      <Files Include="@SOURCEDIR@\**" Directory="INSTALLFOLDER" />
+    </ComponentGroup>
+
+    <!-- Shortcuts in Start Menu and Desktop (per-user) -->
+    <Component Id="Shortcuts" Directory="INSTALLFOLDER">
+      <RegistryValue Root="HKCU" Key="Software\kosmik2001\MAX Desktop" Name="shortcuts" Type="integer" Value="1" KeyPath="yes" />
+      <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="MAX Desktop"
+                Target="[INSTALLFOLDER]MAX.exe" WorkingDirectory="INSTALLFOLDER" />
+      <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="MAX Desktop"
+                Target="[INSTALLFOLDER]MAX.exe" WorkingDirectory="INSTALLFOLDER" />
+    </Component>
+  </Fragment>
+</Wix>
